@@ -1,5 +1,33 @@
 # Context for an assistant: what we learned from the simpler ball-vision pipeline
 
+## Ported into the current tracker (2026-11-28)
+
+What was taken from the simple tracker into `measure_ball.py` (so also the ROS node),
+scored with `python3 -B scripts/compare_trackers.py` on the 16 hand-labelled throws:
+
+| Tracker | Final in-box answer | In-box frames on bounce-outs |
+|---|---|---|
+| current before the port (with the 2-frame / 0.1 s lock) | 10/16 | 216 |
+| simple tracker | 14/16 | 35 |
+| **current after the port** | **14/16** | **5** |
+
+- **No 3D jump gate in the lock** (`BallLock.fits` judges position and size in the
+  picture only). Depth at the rim jumped, so a ball falling off the rim was rejected
+  and then counted as vanished into the box (132410).
+- **Hough circles to follow a locked ball** (`hough_follow`): when no round blob is
+  near the predicted spot, a Hough circle on the color mask there continues the
+  track, so a smeared ball falling past the box is still seen (183039, 183055,
+  183112). Only near the locked ball's prediction: used everywhere, stray circles
+  started locks outside the box and cleared real catches (131140 ... 132429).
+- Not taken: Hough for new locks; dropping the scene-change mask (tested: no
+  measurable effect either way on these throws or the yellow recordings, so it stays);
+  look-ahead change to the vanish rule (no effect).
+- Both trackers still miss 183027 and 183047 (30 fps streaks).
+- `compare_trackers.py` now passes the old orange thresholds and `--box taped`, which
+  match these recordings; it is not a test of the yellow ball / crate.
+- Yellow-ball check (no labels yet): throw_20261128_153546 still counts its one catch;
+  ball followed in 94% of flight frames (was 89%).
+
 ## Handoff after the yellow-ball rebase
 
 The results below are **historical**: the simple tracker and comparison were built

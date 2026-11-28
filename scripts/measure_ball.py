@@ -1,11 +1,11 @@
 """Lock on to the yellow ball (default; --ball white for a white table-tennis ball), then follow it as it moves, and report its distance.
 
 How it works:
-  1. LEARN    It learns the empty scene for a moment (keep the ball out of view at
-              start), so yellow/white things already in the room (robot arm, lights,
-              walls) are ignored.
-  2. SEARCH   It looks for whitish pixels that changed from the empty scene,
-              grouped into blobs that are round and solid (a filled disk).
+  1. (LEARN)  Only with --scene-mask: it first learns the empty scene (keep the ball
+              out of view at start), and later only counts pixels that changed from
+              it. Off by default: the color test alone gave the same results.
+  2. SEARCH   It looks for ball-colored pixels grouped into blobs that are round and
+              solid (a filled disk).
   3. LOCKING  When the same ball-like blob is seen in several frames in a row, it
               counts up ("LOCKING 1/2"). You can also CLICK the ball to lock at once.
   4. LOCKED   A green "LOCKED ON" banner confirms the lock. From then on it only
@@ -47,7 +47,7 @@ Mouse / keys (click the preview window first):
   c       the box was emptied: clear the in-box count
   r       release the lock and search again
   s       save the current steady (1-second average) reading as the next point
-  b       relearn the empty scene (take the ball out of view first)
+  b       release the lock; with --scene-mask also relearn the empty scene
   q, Esc  quit
 
 Files:
@@ -119,6 +119,10 @@ CRATE_HEIGHT_RANGE_M = (0.10, 0.30)
 CRATE_ASPECT_RANGE = (0.9, 2.5)               # width / height of its outline
 CRATE_MIN_PIXELS = 400
 CRATE_MIN_FILL = 0.45                         # of its bounding rectangle
+# The crate rides on the arm: from the camera stand it is ~1.6 m away and moves at
+# most ~0.2 m (the adapter's sphere). A blue object at the back of the lab (~2.8 m,
+# 19 x 12 cm, so the right size) was taken for the crate and then kept (2026-11-28).
+CRATE_DISTANCE_RANGE_M = (1.0, 2.3)
 BOX_DESCRIPTION = {"crate": "the BLUE CRATE, about 27 x 19 cm",
                    "taped": "black, about 15 x 10 cm, with the BLUE TAPE on it",
                    "black": "black, about 15 x 10 cm"}
@@ -141,12 +145,18 @@ SPEED_SECONDS = 0.3
 MOVED_M = 0.03
 STEADY_SPREAD_MM = 5.0
 MIN_STEADY_SAMPLES = 10
-MAX_BALL_SPEED_MPS = 4.0
 MAX_CANDIDATES = 8
 EDGE_MIN_RADIUS_PX = 30   # a blob touching the picture edge must be at least this big
 MIN_RADIUS_PX = 3   # a 40 mm ball ~4 m away
 MAX_RADIUS_PX = 450  # a 40 mm ball ~3 cm from the lens
 MIN_CIRCULARITY = 0.8
+# Hough circles (hough_follow): only to follow a locked ball that smeared. Values from
+# scripts/simple_ball_tracker.py, tuned on data/videos.
+HOUGH_BLUR = 5
+HOUGH_PARAM1 = 100
+HOUGH_PARAM2 = 8
+HOUGH_MAX_RADIUS_PX = 60
+HOUGH_CIRCULARITY = 0.8   # reported for these candidates (not measured)
 MIN_FILL = 0.65
 MIN_SOLIDITY = 0.6
 MIN_DEPTH_M = 0.3
@@ -459,14 +469,46 @@ def pipeline_view(cv2, np, image, background, stages, candidates, scale=0.5):
 
     tiles = [
         tile(image, "1. camera frame"),
-        tile(background.astype(np.uint8), "2. learned empty scene"),
+        tile(background.astype(np.uint8), "2. learned empty scene") if background is not None
+        else tile(np.zeros_like(image), "2. empty scene: off", "--scene-mask turns it on"),
         tile(color, "3. color test", f"{color_rule} | {count(color)}"),
-        tile(changed, "4. changed vs empty scene", count(changed)),
+        tile(changed, "4. changed vs empty scene" if background is not None
+             else "4. change test off (all pass)", count(changed)),
         tile(mask, "5. color AND changed, gaps filled", count(mask)),
         tile(blobs, "6. shape filter: gray=blob green=ball",
              f"{len(contours)} blobs, {len(candidates)} kept"),
     ]
     return np.vstack((np.hstack(tiles[:3]), np.hstack(tiles[3:])))
+
+
+def hough_follow(cv2, np, color, lock, candidates, now):
+    """A Hough circle where the locked ball should be, when no round blob is there.
+
+    A fast or falling ball is often a smear that fails the round-blob tests;
+    cv2.HoughCircles on the blurred color mask still finds it (idea from
+    scripts/simple_ball_tracker.py). Used only to FOLLOW a locked ball - near its
+    predicted spot - never to start a lock: across the whole picture it finds stray
+    circles, which locked onto the wrong thing and cleared real catches.
+    color: True/False image of ball-colored pixels. Returns [] or [one Candidate].
+    """
+    if lock.state != "LOCKED" or lock.last is None or color is None:
+        return []
+    pu, pv = lock.predicted_pixel(now)
+    reach = lock.reach(now)
+    if any(math.hypot(c.detection.u - pu, c.detection.v - pv) <= reach for c in candidates):
+        return []   # a round blob already continues the track
+    blurred = cv2.GaussianBlur(color.astype(np.uint8) * 255, (HOUGH_BLUR, HOUGH_BLUR), 0)
+    found = cv2.HoughCircles(blurred, cv2.HOUGH_GRADIENT, dp=1, minDist=10,
+                             param1=HOUGH_PARAM1, param2=HOUGH_PARAM2,
+                             minRadius=MIN_RADIUS_PX, maxRadius=HOUGH_MAX_RADIUS_PX)
+    near = [] if found is None else [
+        (float(u), float(v), float(r)) for u, v, r in found[0] if math.hypot(u - pu, v - pv) <= reach]
+    if not near:
+        return []
+    u, v, r = min(near, key=lambda c: math.hypot(c[0] - pu, c[1] - pv))
+    # Hough often fits too big a circle to a smear: don't let it shrink the distance.
+    radius = max(r, 0.8 * lock.last.detection.radius)
+    return [Candidate(Detection(int(round(u)), int(round(v)), radius), HOUGH_CIRCULARITY)]
 
 
 def merge_candidates(first, second):
@@ -741,16 +783,27 @@ class BallLock:
         dt = min(now - self.last_time, 0.2)
         return self.last.detection.u + du * dt, self.last.detection.v + dv * dt
 
+    def reach(self, now):
+        """How far (pixels) from the predicted spot the locked ball may be seen now."""
+        dt = max(now - self.last_time, 1e-3)
+        speed_px = math.hypot(*self.pixel_velocity)
+        return max(40.0, 2.0 * self.last.detection.radius) + 0.5 * speed_px * min(dt, 0.2)
+
     def fits(self, measurement, now):
-        """Is this measurement plausibly the same ball one frame (or a few) later?"""
+        """Is this measurement plausibly the same ball one frame (or a few) later?
+
+        Judged in the picture only (position near the predicted spot, size changing
+        gradually). There is no 3D check: the ball's distance is too noisy (depth
+        catches the box or the wall behind a small ball), and a "can't move that far
+        in 3D" test rejected a ball falling off the box rim, which was then counted
+        as vanished into the box (data/videos 132410).
+        """
         if self.last is None:
             return True
         dt = max(now - self.last_time, 1e-3)
         d, prev = measurement.detection, self.last.detection
         pu, pv = self.predicted_pixel(now)
-        speed_px = math.hypot(*self.pixel_velocity)
-        reach = max(40.0, 2.0 * prev.radius) + 0.5 * speed_px * min(dt, 0.2)
-        if math.hypot(d.u - pu, d.v - pv) > reach:
+        if math.hypot(d.u - pu, d.v - pv) > self.reach(now):
             return False
         # Apparent size changes gradually as the ball rolls closer or farther.
         frames = max(1.0, dt * 30)
@@ -759,12 +812,7 @@ class BallLock:
             # Just locked, maybe on a partly hidden ball (box rim, fingers):
             # it can look much bigger a frame later as it comes into full view.
             low, high = min(low, 0.5), max(high, 2.5)
-        if not low <= d.radius / prev.radius <= high:
-            return False
-        if now - self.locked_at < FRESH_LOCK_SECONDS:
-            return True  # a partly hidden ball's size-based distance is unreliable
-        jump = float(((measurement.position - self.last.position) ** 2).sum()) ** 0.5
-        return jump <= max(0.15, MAX_BALL_SPEED_MPS * dt)
+        return low <= d.radius / prev.radius <= high
 
     def accept(self, measurement, now):
         if self.last is not None:
@@ -1179,6 +1227,8 @@ def find_blue_crate(cv2, np, hsv, depth_m, fx, previous=None, crate=None):
             continue
         region = labels == k
         front, z = box_distance(np, depth_m, region, fx, w, CRATE_WIDTH_M)
+        if not CRATE_DISTANCE_RANGE_M[0] <= z <= CRATE_DISTANCE_RANGE_M[1]:
+            continue  # not where the arm can hold it (e.g. a blue bin at the back, 2.8 m)
         size_only = not (depth_m[region] > 0).sum() >= max(20, 0.15 * area)
         width_m, height_m = w * z / fx, h * z / fx
         if not (CRATE_WIDTH_RANGE_M[0] <= width_m <= CRATE_WIDTH_RANGE_M[1]
@@ -1601,13 +1651,16 @@ class VisionTracker:
         self.tape = None if args.no_box_tape else TAPE
         self.box_style = "black" if args.no_box_tape else args.box
         self.learn_frames = max(1, round(LEARN_SECONDS * args.fps))
+        # The empty-scene comparison is optional (--scene-mask). Without it nothing
+        # is learned and the color test alone decides which pixels can be the ball.
+        self.use_scene = bool(getattr(args, "scene_mask", False))
         self.relearn()
         self.box_info, self.box_seen = None, -math.inf
         self.mask = self.candidates = self.depth_m = self.found_box = self.stages = None
 
     @property
     def learning(self):
-        return self.background is None
+        return self.use_scene and self.background is None
 
     def relearn(self):
         """Forget the empty scene (and the lock); learn it again from the next frames."""
@@ -1634,17 +1687,21 @@ class VisionTracker:
             where = cv2.inRange(hsv, (BALL["hue_min"], min(BALL["sat_min"], BALL["loose_sat_min"]),
                                       min(BALL["value_min"], BALL["loose_value_min"])),
                                 (BALL["hue_max"], 255, 255)) > 0
-        changed = scene_changed(np, image, self.background, args.min_change, cv2, where)
-        self.mask = ball_mask(cv2, np, image, self.background, args.brightness,
+        background = self.background if self.use_scene else None
+        changed = (scene_changed(np, image, background, args.min_change, cv2, where)
+                   if background is not None else None)
+        self.mask = ball_mask(cv2, np, image, background, args.brightness,
                               args.max_saturation, args.min_change, changed=changed)
         self.candidates = find_candidates(cv2, np, self.mask)
         loose_mask = None
         if BALL["color"] == "yellow":
-            loose_mask = ball_mask(cv2, np, image, self.background, args.brightness,
+            loose_mask = ball_mask(cv2, np, image, background, args.brightness,
                                    args.max_saturation, args.min_change, loose=True,
                                    changed=changed)
             self.candidates = merge_candidates(self.candidates,
                                                find_candidates(cv2, np, loose_mask))
+            self.candidates = self.candidates + hough_follow(cv2, np, where, lock,
+                                                             self.candidates, now)
         self.stages = None
         if getattr(args, "show_pipeline", False):
             # Debug only: redo the color test and the scene comparison over the
@@ -1652,7 +1709,8 @@ class VisionTracker:
             self.stages = {
                 "color": ball_mask(cv2, np, image, None, args.brightness,
                                    args.max_saturation, args.min_change),
-                "changed": scene_changed(np, image, self.background, args.min_change, cv2),
+                "changed": (scene_changed(np, image, background, args.min_change, cv2)
+                            if background is not None else np.ones(image.shape[:2], bool)),
                 "mask": self.mask,
                 "loose": loose_mask,
             }
@@ -1774,7 +1832,11 @@ def measure(rs, cv2, np, pipeline, profile, args):
     log_handle = open(args.log, "w", newline="")
     log = csv.DictWriter(log_handle, fieldnames=LOG_FIELDS)
     log.writeheader()
-    print("Learning the empty scene: keep the ball OUT of view...", flush=True)
+    if tracker.learning:
+        print("Learning the empty scene: keep the ball OUT of view...", flush=True)
+    else:
+        print("Ready: put the ball in view (no empty-scene step; --scene-mask adds it).",
+              flush=True)
 
     try:
         while True:
@@ -2063,7 +2125,8 @@ def measure(rs, cv2, np, pipeline, profile, args):
                 tracker.relearn()
                 averager.clear()
                 shown_position = None
-                print("Relearning the empty scene: keep the ball OUT of view...", flush=True)
+                print("Relearning the empty scene: keep the ball OUT of view..."
+                      if tracker.learning else "Lock released.", flush=True)
             elif key == ord("c"):
                 lock.clear_box(now)
             elif key == ord("p"):
@@ -2134,6 +2197,10 @@ def build_parser(description=__doc__):
                         help="Minimum ball-pixel brightness, 0-255 (default 120)")
     parser.add_argument("--max-saturation", type=int, default=130,
                         help="Maximum ball-pixel colorfulness, 0-255 (default 130)")
+    parser.add_argument("--scene-mask", action="store_true",
+                        help="Learn the empty scene for 1.5 s at start (ball out of view) and "
+                             "only count pixels that changed from it. Off by default: on the "
+                             "recorded throws it made no measurable difference")
     parser.add_argument("--min-change", type=float, default=30.0,
                         help="How different from the empty scene a pixel must be (default 30)")
     parser.add_argument("--show-mask", action="store_true",

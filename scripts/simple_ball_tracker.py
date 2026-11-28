@@ -94,7 +94,8 @@ class SimpleTracker:
 
         if depth is not None:
             depth_m = np.asanyarray(depth.get_data()).astype(np.float32) * depth.get_units()
-            box = mb.find_catch_box(cv2, np, image, depth_m, self.intrinsics.fx, self.box, self.tape)
+            box = mb.find_catch_box(cv2, np, image, depth_m, self.intrinsics.fx, self.box, self.tape,
+                                    style='taped')  # data/videos: the old printed box
             if box is not None:
                 self.box, self.box_seen = box[0], now
             elif now - self.box_seen > BOX_KEEP_SECONDS:

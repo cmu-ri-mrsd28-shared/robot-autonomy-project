@@ -25,7 +25,8 @@ Run on the computer with the camera, with ROS 1 sourced, from the project folder
   python3 -B scripts/ball_vision_node.py \\
       --calibration calibration/camera_to_base.json --preview
 
-Keep the ball out of view for the first 1.5 s while it learns the empty scene.
+With --scene-mask, keep the ball out of view for the first 1.5 s while it learns the
+empty scene; without it (the default) there is no learning step.
 All measure_ball.py tracking options work here too (--fps, --sat-min, ...).
 """
 
@@ -300,7 +301,8 @@ def main():
         align = rs.align(rs.stream.color)
         tracker = mb.VisionTracker(rs, cv2, np, intrinsics, args)
         output = BallOutput(np, camera_to_base)
-        rospy.loginfo("Learning the empty scene: keep the ball OUT of view...")
+        if tracker.learning:
+            rospy.loginfo("Learning the empty scene: keep the ball OUT of view...")
         previous_numbers, previous_status = (None, None), None
         rate_since=time.monotonic();rate_processed=0;rate_skipped=0
         try:

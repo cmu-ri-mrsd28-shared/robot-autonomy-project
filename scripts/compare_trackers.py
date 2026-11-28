@@ -75,9 +75,18 @@ def load(folder):
     return meta, intr, frames[:n], depth[:n], [float(r['t_s']) for r in rows[:n]]
 
 
+# data/videos holds the OLD setup: a 40 mm orange ball and the printed black box with
+# blue tape. The tracker now defaults to the yellow 2 in ball and the blue crate, so
+# give it the orange thresholds it used then (the same values simple_ball_tracker.py
+# hard-codes) and the taped-box finder. Not valid for yellow-ball recordings.
+ORANGE = ['--hue-min', '6', '--hue-max', '25', '--sat-min', '235', '--value-min', '100',
+          '--loose-sat-min', '160', '--loose-value-min', '150', '--ball-diameter-mm', '40',
+          '--box', 'taped']
+
+
 def settings(fps):
     parser = mb.build_parser()
-    args = parser.parse_args(['--ball', 'orange', '--fps', str(fps)])
+    args = parser.parse_args(['--fps', str(fps)] + ORANGE)
     mb.apply_settings(parser, args)
     return args
 
