@@ -270,7 +270,6 @@ def main():
     from catchbox.hardware.calibration import DEFAULT_CONFIG
     parser.add_argument("--robot-config", default=str(DEFAULT_CONFIG),
                         help="Robot configuration used by the model (for preview prediction height)")
-    parser.set_defaults(ball="orange")
     args = parser.parse_args(rospy.myargv()[1:])
     mb.apply_settings(parser, args)
 

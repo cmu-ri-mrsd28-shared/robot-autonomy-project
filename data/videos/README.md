@@ -74,3 +74,16 @@ hand and the box.
 
 Replay a ROS pipeline run of one of these in MuJoCo with
 `scripts/ros_run_to_sim.py <run folder> --recording data/videos/throw_... --calibration <stand calibration>`.
+
+## Real outcomes and tracker comparison
+
+The "tracker saw it enter the box" columns above are the live tracker's opinion,
+not the truth: 183112, 183128 and 132410 hit the box and bounced out, while 183027
+and 183047 did go in. `outcomes.json` has each throw's real outcome, checked by eye
+frame by frame. Compare the current tracker with `scripts/simple_ball_tracker.py`
+(orange mask, Hough circles, 2-frame lock, in-box from the box outline) on all
+throws with:
+
+```sh
+python3 -B scripts/compare_trackers.py --sheets compare_out
+```

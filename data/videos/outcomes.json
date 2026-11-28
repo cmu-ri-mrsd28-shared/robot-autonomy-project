@@ -1,0 +1,21 @@
+{
+  "note": "Real outcome of each recorded throw, checked by eye frame by frame (2026-11-28). in_box false = the ball hit the box and bounced out, or missed.",
+  "throws": {
+    "183027": {"in_box": true, "what_happens": "drops into the box; seen inside the top for 1-2 frames, then hidden"},
+    "183039": {"in_box": false, "what_happens": "hits the rim, sits on it ~4 frames, falls out to the left"},
+    "183047": {"in_box": true, "what_happens": "drops into the box; seen inside the top for 1-2 frames, then hidden"},
+    "183055": {"in_box": false, "what_happens": "hits the box's front face and drops below it"},
+    "183102": {"in_box": false, "what_happens": "bounces off the rim and flies back to the left"},
+    "183112": {"in_box": false, "what_happens": "comes down at the box and falls past its right side"},
+    "183119": {"in_box": true, "what_happens": "lands in the box, visible at the rim, then settles inside"},
+    "183128": {"in_box": false, "what_happens": "hits the back of the box and falls to the floor on the right"},
+    "183141": {"in_box": true, "what_happens": "bounces inside the box and settles"},
+    "183153": {"in_box": false, "what_happens": "bounces off the box front and goes back left"},
+    "131140": {"in_box": true, "what_happens": "lands in the box and bounces inside, visible"},
+    "131159": {"in_box": true, "what_happens": "lands in the box"},
+    "131248": {"in_box": true, "what_happens": "lands in the box"},
+    "132240": {"in_box": true, "what_happens": "lands in the box"},
+    "132410": {"in_box": false, "what_happens": "rests on the rim ~8 frames, then falls out to the left"},
+    "132429": {"in_box": true, "what_happens": "lands in the box and bounces inside, visible"}
+  }
+}
