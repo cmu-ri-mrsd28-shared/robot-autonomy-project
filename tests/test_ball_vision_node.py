@@ -186,25 +186,41 @@ def test_capture_time_stamp(domain_ok, age, expected_age):
     assert node.capture_time_s(rs, frame, wall) == pytest.approx(wall - expected_age)
 
 
-def test_ball_output_rejects_position_spike_and_restarts_velocity():
+def test_one_bad_depth_reading_is_ignored_not_published():
+    """A single wrong distance (depth caught the wall behind the ball) is dropped from
+    the fit: the published position and velocity stay on the ball's path, and tracking
+    continues (the old 6 m/s gate blanked the frame and restarted the velocity)."""
     output = node.BallOutput(np, CALIBRATION)
     lock = locked_lock()
-    base=np.array([0.5,0.,0.5])
-    for i in range(3):
-        result=output.update(lock,measured(base+np.array([i*.01,0,0])),i/30.,i/30.)
-    assert result['status']==node.TRACKED
-    # A one-frame depth/size mismatch must not be published as a real location.
-    out=output.update(lock,measured(base+[1.,0,0]),.1,.1)
-    assert out['status']==node.HIDDEN and out['in_box']==node.UNKNOWN
-    assert out['position'] is None and out['velocity'] is None
-    assert out['rejection']=='position_jump'
-    # The next plausible point is accepted; velocity must be rebuilt from scratch.
-    out=output.update(lock,measured(base+[.03,0,0]),4/30.,4/30.)
-    assert out['status']==node.VISIBLE and out['velocity'] is None
-    out=output.update(lock,measured(base+[.04,0,0]),5/30.,5/30.)
-    assert out['status']==node.VISIBLE
-    out=output.update(lock,measured(base+[.05,0,0]),6/30.,6/30.)
-    assert out['status']==node.TRACKED
+    times, positions = throw()
+    true_v = lambda t: np.array([-0.9, -0.1, 0.4 - 9.81 * t])  # noqa: E731
+    camera = CALIBRATION.translation
+    for k, (t, p) in enumerate(zip(times, positions)):
+        seen = np.asarray(p)
+        if k == 6:   # 1 m too far along the camera's line of sight
+            ray = (seen - camera) / np.linalg.norm(seen - camera)
+            seen = seen + 1.0 * ray
+        out = output.update(lock, measured(seen), t, t)
+        if k >= 2:
+            assert out["status"] == node.TRACKED and "rejection" not in out
+            np.testing.assert_allclose(out["position"], p, atol=0.01)
+            np.testing.assert_allclose(out["velocity"], true_v(t), atol=0.05)
+
+
+def test_short_gap_keeps_the_velocity():
+    """One unseen frame does not restart the velocity fit; a long gap does."""
+    output = node.BallOutput(np, CALIBRATION)
+    lock = locked_lock()
+    times, positions = throw()
+    for t, p in zip(times[:4], positions[:4]):
+        out = output.update(lock, measured(p), t, t)
+    assert out["status"] == node.TRACKED
+    lock.state = "LOST"
+    assert output.update(lock, None, times[4], times[4])["status"] == node.HIDDEN
+    lock.state = "LOCKED"
+    assert output.update(lock, measured(positions[5]), times[5], times[5])["status"] == node.TRACKED
+    late = times[5] + 0.5   # after a long gap the fit starts over
+    assert output.update(lock, measured(positions[6]), late, late)["status"] == node.VISIBLE
 
 
 def test_fast_plausible_ball_is_not_rejected():
@@ -218,18 +234,21 @@ def test_fast_plausible_ball_is_not_rejected():
 
 
 def test_recorded_depth_size_jump_is_not_published():
+    """Recorded throw: frame 59's distance came from the ball's size (2.16 m) instead of
+    depth (~1.2 m). It must not be published; the track carries on through it."""
     import csv
     path=ROOT/'data/videos/throw_20261125_183141/track.csv'
     if not path.is_file():pytest.skip('optional recorded flight not present')
     rows=list(csv.DictReader(path.open()))
     output=node.BallOutput(np,CALIBRATION);lock=locked_lock();lock.ball_id=8
-    results={}
+    results,raw={},{}
     for row in rows[52:62]:
         if not row['cam_x_m']:continue
         t=float(row['t_s'])
         found=mb.Measurement(Detection(int(row['ball_u']),int(row['ball_v']),float(row['ball_r_px'])),
                np.array([float(row['cam_x_m']),float(row['cam_y_m']),float(row['cam_z_m'])]),row['source'])
         results[int(row['frame'])]=output.update(lock,found,t,t)
-    assert results[58]['position'] is not None
-    assert results[59]['rejection']=='position_jump' and results[59]['position'] is None
-    assert results[60]['position'] is not None and results[60]['velocity'] is None
+        raw[int(row['frame'])]=CALIBRATION.point(found.position)
+    assert all(results[f]['status']==node.TRACKED for f in (58,59,60))
+    assert np.linalg.norm(results[59]['position']-raw[59])>0.5   # the bad reading is not published
+    assert np.linalg.norm(results[59]['position']-raw[58])<0.08  # it stays on the ball's path

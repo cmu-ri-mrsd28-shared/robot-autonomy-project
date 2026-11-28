@@ -44,46 +44,105 @@ NO_BALL, HIDDEN, VISIBLE, TRACKED = -1, 0, 1, 2
 UNKNOWN, OUTSIDE, INSIDE = -1, 0, 1
 MAX_CLOCK_SKEW_S = 0.5      # trust the camera's capture time only if it agrees with ours
 GRAVITY = 9.81
-# Velocity is estimated exactly like the simulated camera the model was trained with
-# (scripts/steady_motion_sensing.py, CameraEstimator): a least-squares fit to the last
-# 5 sightings, assuming free fall (z up in panda_link0), valid from 3 sightings, and
-# restarted whenever the ball is not seen.
-VELOCITY_SAMPLES = 5
+# Velocity: a least-squares free-fall fit (z up in panda_link0) to the recent sightings,
+# as in the simulated camera the model was trained with (scripts/steady_motion_sensing.py,
+# CameraEstimator: last 5 sightings at 30 fps, valid from 3). On a clean free-fall path
+# both give the same velocity. Differences, for the real camera's noisy distance:
+#   - a time window (0.15 s = the training camera's 5 frames at 30 fps), not 5 frames
+#     (only 0.07 s at 60 fps);
+#   - each point is trusted VELOCITY_SIGMA_ACROSS_M across the camera's line of sight and
+#     VELOCITY_SIGMA_ALONG_M along it (depth on a small ball often hits the wall
+#     behind it), and points far off the fit are dropped. This replaces the old
+#     "faster than 6 m/s between frames = reject the frame" gate, which fired on most
+#     frames and kept the velocity from ever forming (2 of 235 frames on a catch);
+#   - an unseen frame does not restart the fit; only a gap over MAX_VELOCITY_GAP_S or a
+#     new ball does.
+VELOCITY_WINDOW_S = 0.15
 MIN_VELOCITY_SAMPLES = 3
-MAX_POSITION_SPEED_M_S = 6.0
-POSITION_JITTER_ALLOWANCE_M = 0.02
-MAX_VELOCITY_GAP_S = 0.1    # a gap longer than this restarts the fit (the sim restarts on any)
+MAX_VELOCITY_GAP_S = 0.1
+VELOCITY_SIGMA_ACROSS_M = 0.01
+VELOCITY_SIGMA_ALONG_M = 0.15
 
 
 class BallisticVelocity:
-    """CameraEstimator's velocity fit, in the Franka base frame.
+    """Free-fall fit to the recent sightings, in the Franka base frame.
 
-    For a ball in free fall this gives the velocity at the latest frame (no lag).
-    Like the simulation, a ball held still reads a small downward velocity
-    (about -0.6 m/s at 30 fps): the model was trained with the same behavior.
+    For a ball in free fall this gives the position and velocity at the latest
+    sighting (no lag). Like the simulation, a ball held still reads a small downward
+    velocity: the model was trained with the same behavior.
+    camera_origin: the camera's position in this frame. With it, each point is trusted
+    more across the camera's line of sight than along it (see VELOCITY_SIGMA_*);
+    without it, all directions count equally (exactly CameraEstimator's fit).
     """
 
-    def __init__(self, np):
+    def __init__(self, np, camera_origin=None):
         self.np = np
+        self.origin = None if camera_origin is None else np.asarray(camera_origin, float)
         self.history = []
+        self.position = None   # fitted position at the latest sighting
 
     def reset(self):
         self.history = []
+        self.position = None
 
     def update(self, t, position):
+        """Add a sighting; return the velocity, or None until MIN_VELOCITY_SAMPLES."""
         np = self.np
         if self.history and not 0 < t - self.history[-1][0] <= MAX_VELOCITY_GAP_S:
             self.history = []
-        self.history = (self.history + [(t, np.asarray(position, float))])[-VELOCITY_SAMPLES:]
+        self.history = [h for h in self.history if t - h[0] <= VELOCITY_WINDOW_S + 1e-9]
+        self.history.append((t, np.asarray(position, float)))
+        self.position = None
         if len(self.history) < MIN_VELOCITY_SAMPLES:
             return None
         times = np.array([h[0] - t for h in self.history])
         xyz = np.array([h[1] for h in self.history])
-        adjusted = xyz.copy()
-        adjusted[:, 2] += 0.5 * GRAVITY * times**2
-        centered = times - times.mean()
-        return (centered[:, None] * (adjusted - adjusted.mean(axis=0))).sum(axis=0) / (
-            centered @ centered)
+        target = xyz.copy()
+        target[:, 2] += 0.5 * GRAVITY * times**2
+        if self.origin is None:
+            weights = [np.eye(3)] * len(times)
+        else:
+            weights = []
+            for p in xyz:
+                ray = (p - self.origin) / max(np.linalg.norm(p - self.origin), 1e-6)
+                along = np.outer(ray, ray)
+                weights.append((np.eye(3) - along) / VELOCITY_SIGMA_ACROSS_M**2
+                               + along / VELOCITY_SIGMA_ALONG_M**2)
+        def solve(mask):
+            normal, rhs = np.zeros((6, 6)), np.zeros(6)
+            for i in np.nonzero(mask)[0]:
+                jac = np.hstack([np.eye(3), times[i] * np.eye(3)])
+                normal += jac.T @ weights[i] @ jac
+                rhs += jac.T @ weights[i] @ target[i]
+            return np.linalg.solve(normal, rhs)
+
+        def badness(solution, i):
+            """How far point i is off the fit, in units of its allowed error (>1 = bad)."""
+            error = target[i] - (solution[:3] + times[i] * solution[3:])
+            ray = xyz[i] - self.origin
+            ray /= max(np.linalg.norm(ray), 1e-6)
+            along = float(error @ ray)
+            across = float(np.linalg.norm(error - ray * along))
+            return max(abs(along) / (2.5 * VELOCITY_SIGMA_ALONG_M),
+                       across / (3 * VELOCITY_SIGMA_ACROSS_M))
+
+        keep = np.ones(len(times), bool)
+        solution = solve(keep)
+        while self.origin is not None and keep.sum() > MIN_VELOCITY_SAMPLES:
+            # Leave each point out in turn and judge it by the fit to the others (a
+            # spike can bend a fit that includes it); drop the worst if it is bad.
+            scores = {}
+            for i in np.nonzero(keep)[0]:
+                others = keep.copy()
+                others[i] = False
+                scores[i] = badness(solve(others), i)
+            worst = max(scores, key=scores.get)
+            if scores[worst] <= 1:
+                break
+            keep[worst] = False
+            solution = solve(keep)
+        self.position = solution[:3]
+        return solution[3:]
 
 
 def camera_status(lock, found, now):
@@ -112,16 +171,16 @@ class BallOutput:
     def __init__(self, np, camera_to_base):
         self.np = np
         self.camera_to_base = camera_to_base
-        self.velocity = BallisticVelocity(np)
+        self.velocity = BallisticVelocity(np, camera_origin=camera_to_base.point(np.zeros(3)))
         self.ball_id = None
-        self.last_position = None
-        self.last_capture_s = None
 
     def update(self, lock, found, now, captured_s):
         """Return dict(status, in_box, position, velocity) in the Franka base frame.
 
         position/velocity are None unless the ball is visible (velocity also needs
-        3 sightings in a row). captured_s is the frame's capture time in seconds.
+        3 recent sightings). Once the fit is ready, the published position is the fitted
+        one, so a single bad depth reading cannot move it. captured_s is the frame's
+        capture time in seconds.
         """
         status, in_box = camera_status(lock, found, now)
         position = velocity = None
@@ -129,25 +188,11 @@ class BallOutput:
             if lock.ball_id != self.ball_id:
                 self.velocity.reset()   # a new ball: don't mix its track with the last
                 self.ball_id = lock.ball_id
-                self.last_position = self.last_capture_s = None
             position = self.camera_to_base.point(self.np.asarray(found.position, float))
-            if self.last_capture_s is not None:
-                dt = captured_s - self.last_capture_s
-                if 0 < dt <= MAX_VELOCITY_GAP_S:
-                    jump = float(self.np.linalg.norm(position - self.last_position))
-                    if jump > MAX_POSITION_SPEED_M_S * dt + POSITION_JITTER_ALLOWANCE_M:
-                        # A single depth/size mismatch must not poison the velocity fit
-                        # or be treated as a confident in-box detection.
-                        self.velocity.reset()
-                        return {"status": HIDDEN, "in_box": UNKNOWN, "position": None,
-                                "velocity": None, "rejection": "position_jump"}
-            self.last_position = position.copy()
-            self.last_capture_s = captured_s
             fitted = self.velocity.update(captured_s, position)
             if fitted is not None and self.np.isfinite(fitted).all():
                 status, velocity = TRACKED, fitted
-        else:
-            self.velocity.reset()
+                position = self.velocity.position
         return {"status": status, "in_box": in_box, "position": position, "velocity": velocity}
 
 

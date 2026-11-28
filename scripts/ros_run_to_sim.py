@@ -4,8 +4,9 @@
 
 The sim arm follows the joint angles the adapter commanded (recorded on
 /catchbox_command_adapter/joint_target), and the ball is drawn where the vision
-node published it (/catchbox/ball_state) while its status was visible. The
-model's opening target is the green dot. Output, in the run folder:
+node published it (/catchbox/ball_state) while its status was visible, as the yellow
+2 in ball with a yellow trail. --show-target also draws the model's opening target
+(green dot). Output, in the run folder:
   ros_replay.mp4   real video + what the vision node said | sim from the real
                    camera's position | side view
   ros_replay.json  what was sent: statuses, inferences, targets, joint motion
@@ -42,6 +43,8 @@ def main():
     parser.add_argument("--recording", type=Path, required=True,
                         help="The recordings/<name> folder that was replayed")
     parser.add_argument("--calibration", default=str(ROOT / "calibration/camera_to_base.json"))
+    parser.add_argument("--show-target", action="store_true",
+                        help="Also draw the model's opening target (green dot)")
     parser.add_argument("--extra", type=float, default=1.5,
                         help="Seconds to show after the last frame (default 1.5)")
     args = parser.parse_args()
@@ -80,6 +83,10 @@ def main():
 
     sim = Simulation(Config(printed_box=True, duration=60.0))
     m, d = sim.model, sim.data
+    # Draw the ball as the real one: the 2 in yellow ball (the sim default is a 40 mm
+    # orange ball). Display only; nothing here is simulated physics.
+    m.geom_rgba[sim.ball_geom] = [1.0, 0.85, 0.1, 1.0]
+    m.geom_size[sim.ball_geom][0] = meta.get("ball_radius_m", 0.0254)
     m.vis.global_.offwidth = max(m.vis.global_.offwidth, W)
     m.vis.global_.offheight = max(m.vis.global_.offheight, H)
     renderer = mujoco.Renderer(m, H, W)
@@ -104,8 +111,8 @@ def main():
         renderer.update_scene(d, view, opt)
         for bt, p in balls:
             if bt <= t:
-                mark(renderer.scene, p, [1, 1, 1, .6], 0.007)   # published ball path so far
-        if target is not None:
+                mark(renderer.scene, p, [1, .85, .1, .6], 0.007)   # published ball path so far
+        if target is not None and args.show_target:
             mark(renderer.scene, target, [0, 1, .3, 1], 0.012)  # the model's opening target
         return renderer.render()[:, :, ::-1]
 
