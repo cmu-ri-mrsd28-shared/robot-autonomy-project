@@ -5,9 +5,9 @@
 
 What it does:
   1. Ball, every frame: the live tracker's sightings, plus the frames it missed.
-     A thrown ball at 30 fps is an orange STREAK (motion blur), which the live
+     A thrown ball at 30 fps is a yellow STREAK (motion blur), which the live
      tracker rightly ignores; here it is recovered from the saved video by linking
-     orange blobs that moved from the frame before, frame to frame.
+     yellow blobs that moved from the frame before, frame to frame.
   2. Flight arcs: the path is split into free-flight arcs (the throw, then any
      bounce). Each arc is fitted in 3D from its pixel path and gravity, which fixes
      the scale without good depth (streak depth mixes the ball with the wall behind
@@ -45,8 +45,8 @@ GRAVITY = 9.81
 BOX_DEPTH_M = 0.15          # camera-facing box depth used by measure_ball (front to back)
 W, H = 640, 480  # replaced by the recording's size in main()
 # Recovering the missed frames from the video.
-STREAK_HSV_LOW = (0, 120, 160)   # orange, allowing blur (paler); bright, unlike skin
-STREAK_HSV_HIGH = (25, 255, 255)
+STREAK_HSV_LOW = (18, 80, 160)   # yellow ball, allowing blur (paler); bright, unlike skin
+STREAK_HSV_HIGH = (34, 255, 255)
 STREAK_CHANGE = 30               # differs from the recording's median frame by this much
 STREAK_MIN_AREA = 12
 MAX_MISSES = 6                   # stop following after this many frames without the ball
@@ -78,8 +78,8 @@ def read_video(cv2, path):
         frames.append(frame)
 
 
-def orange_blobs(cv2, frame, background, depth_m):
-    """Orange things that moved: [(u, v, area, depth_m or None, round)]."""
+def ball_blobs(cv2, frame, background, depth_m):
+    """Ball-colored things that moved: [(u, v, area, depth_m or None, round)]."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     changed = np.abs(frame.astype(np.float32) - background).max(axis=2) >= STREAK_CHANGE
     mask = ((cv2.inRange(hsv, STREAK_HSV_LOW, STREAK_HSV_HIGH) > 0) & changed).astype(np.uint8)
@@ -130,7 +130,7 @@ def ball_path(cv2, rows, frames, depth_m):
         ahead = k - seen[-1]
         pu, pv = a[0] + step[0] * ahead, a[1] + step[1] * ahead
         reach = max(50.0, 1.5 * math.hypot(*step)) * ahead
-        near = [b for b in orange_blobs(cv2, frames[k], background, depth_m[k])
+        near = [b for b in ball_blobs(cv2, frames[k], background, depth_m[k])
                 if math.hypot(b[0] - pu, b[1] - pv) <= reach]
         if near:
             u, v, _, z, is_round = min(near, key=lambda b: math.hypot(b[0] - pu, b[1] - pv))

@@ -1,23 +1,23 @@
-"""Lock on to a white or orange (--ball orange) table-tennis ball, then follow it as it moves, and report its distance.
+"""Lock on to the yellow ball (default; --ball white for a white table-tennis ball), then follow it as it moves, and report its distance.
 
 How it works:
   1. LEARN    It learns the empty scene for a moment (keep the ball out of view at
-              start), so white/orange things already in the room (robot arm, lights,
+              start), so yellow/white things already in the room (robot arm, lights,
               walls) are ignored.
   2. SEARCH   It looks for whitish pixels that changed from the empty scene,
               grouped into blobs that are round and solid (a filled disk).
   3. LOCKING  When the same ball-like blob is seen in several frames in a row, it
-              counts up ("LOCKING 5/8"). You can also CLICK the ball to lock at once.
+              counts up ("LOCKING 1/2"). You can also CLICK the ball to lock at once.
   4. LOCKED   A green "LOCKED ON" banner confirms the lock. From then on it only
               looks where the ball is expected next, so other white things can't
               steal the lock. The ball may get bigger (closer) or smaller (farther):
-              a 40 mm ball's apparent size is what tells its distance when depth
+              the ball's apparent size (--ball-diameter-mm) tells its distance when depth
               is missing, and each frame may change size only gradually.
-  5. IN BOX   The black catch box is found automatically every frame (a solid dark
-              blob whose real size, from depth, is about the box's 15 x 10 cm, and
-              which carries the dark-blue TAPE STRIPES stuck on the box), so it can move
-              with the arm and other black things are ignored. --no-box-tape drops the
-              tape requirement. Each locked ball gets a number (#1, #2, ...). If
+  5. IN BOX   The catch box - the BLUE CRATE on the gripper - is found automatically
+              every frame (a solid blue blob whose real size, from depth, is about the
+              crate's 27 x 19 cm), so it can move with the arm and other blue things are
+              ignored. --box taped / --box black find the old printed black box instead
+              (with / without its blue tape stripes). Each locked ball gets a number (#1, #2, ...). If
               it disappears at the box - inside
               the outline and within 10 cm of the box's front wall or beyond it - it
               is counted as IN THE BOX and the tracker goes back to searching for the
@@ -55,8 +55,8 @@ Files:
   --log    (ball_track_log.csv)     every locked frame: time, X, Y, Z, source, speed
 
 Example:
-  python -B scripts/measure_ball.py --fps 30
-  python -B scripts/measure_ball.py --fps 30 --ball orange
+  python -B scripts/measure_ball.py --fps 60
+  python -B scripts/measure_ball.py --fps 60 --ball white
 """
 
 import argparse
@@ -71,13 +71,14 @@ import time
 
 from check_camera import camera_session, print_stream_profiles
 from camera_controls import rgb_sensor_settings, color_frame_metadata
-from track_ball import BALL_RADIUS_M, Detection
+from track_ball import Detection
 
 
 WINDOW = "D435 ball lock-on tracker"
 SCALE = 1.5  # preview enlargement
 LEARN_SECONDS = 1.5
-LOCK_FRAMES = 5          # consistent frames needed to lock automatically
+LOCK_FRAMES = 2          # consistent frames needed to lock automatically (was 5; a
+                         # thrown ball is only detected for ~5-15 frames)
 LOCKING_MISS_SECONDS = 0.5   # a brief miss (hand in the way) doesn't restart locking
 FRESH_LOCK_SECONDS = 0.4  # right after locking, allow big size changes (ball emerging)
 REACQUIRE_FRAMES = 2     # frames to re-lock a ball reappearing where it was lost / at the box
@@ -106,9 +107,34 @@ BOX_KEEP_SECONDS = 1.0              # keep using the last box this long if it is
 # The bright blue track on the table and the blue part on another robot are much
 # brighter (value ~190-210): they fail value_max.
 TAPE = {"hue_min": 100, "hue_max": 115, "sat_min": 150, "value_min": 50, "value_max": 165}
+# The catch box now: a blue mesh crate taped to the gripper. Measured 2026-11-28 at
+# ~1.86 m (recordings throw_20261128_145150/150039/153546): seen 26-29 cm wide x
+# 19-20 cm tall, hue 100-108, colorfulness 85-240, brightness 30-120 (8-16 ms exposure);
+# depth on ~40% of its pixels (mesh). The black shelf frames read hue ~81, brightness
+# ~20-25; the blue-green frames and bins are smaller or a different shape.
+CRATE = {"hue_min": 95, "hue_max": 118, "sat_min": 70, "value_min": 28}
+CRATE_WIDTH_M, CRATE_HEIGHT_M = 0.27, 0.19   # as seen from the camera stand
+CRATE_WIDTH_RANGE_M = (0.15, 0.40)            # allowed, as the arm turns it
+CRATE_HEIGHT_RANGE_M = (0.10, 0.30)
+CRATE_ASPECT_RANGE = (0.9, 2.5)               # width / height of its outline
+CRATE_MIN_PIXELS = 400
+CRATE_MIN_FILL = 0.45                         # of its bounding rectangle
+BOX_DESCRIPTION = {"crate": "the BLUE CRATE, about 27 x 19 cm",
+                   "taped": "black, about 15 x 10 cm, with the BLUE TAPE on it",
+                   "black": "black, about 15 x 10 cm"}
 TAPE_MIN_PIXELS = 12      # smallest stripe, pixels (a stripe at 2 m is ~50 x 6 px)
 TAPE_MIN_STRIPES = 2      # stripes needed (the box has 3; allow one to be hidden or merged)
-LOST_SECONDS = 0.7       # locked ball unseen this long -> LOST, search again
+LOST_SECONDS = 0.1       # locked ball unseen this long -> LOST, search again (was 0.7,
+                         # longer than a whole throw: the next throw was ignored).
+                         # The "vanished at the box" check runs first, so it still counts.
+# A forgiving lock: blobs that keep sitting in the same spot (a spare ball, a ball
+# resting in a hand) are "still"; a moving blob is preferred when searching, and a
+# moving blob seen in LOCK_FRAMES frames in a row takes over a lock whose ball is
+# missing or not moving (the thrown ball replaces the ball held during the wind-up).
+STILL_SECONDS = 0.2      # a blob is "still" if one was at the same spot this long ago
+STILL_PX = 6             # ... within this many pixels (or half its radius)
+MOVING_PX_PER_S = 150    # faster than this across the picture = moving (a throw: ~500-1000)
+UNDO_IN_BOX_SECONDS = 0.3  # a ball "in the box" seen again at the box this soon never went in
 HOLD_SECONDS = 4.0       # keep the last reading on screen this long after losing the ball
 AVERAGE_SECONDS = 1.0
 SPEED_SECONDS = 0.3
@@ -127,14 +153,20 @@ MIN_DEPTH_M = 0.3
 NEUTRAL_SATURATION = 30   # below this a pixel counts as gray/white whatever its hue
 WARM_HUE_MAX = 45         # OpenCV hue 0-179: 0-45 red/orange/yellow (cream ball ~20)
 WARM_HUE_MIN_WRAP = 165   # 165-179 is red again; 46-164 (green, cyan, blue) is never ball
-# Ball color settings, filled in from the command line (--ball white|orange).
-BALL = {"color": "white", "hue_min": 6, "hue_max": 25, "sat_min": 235, "value_min": 100,
-        "loose_sat_min": 160, "loose_value_min": 150}
-# The orange ball's colorfulness depends on the lighting and the camera's auto exposure:
-# 240-255 under the warm lights close up, but only ~180-230 at 1-2 m against the white
-# wall. So orange is tested twice: strict (sat >= 235: keeps the ball apart from skin
-# under warm light, where skin reaches ~215) and loose (sat >= 160 and bright, value
-# >= 150: skin measured ~170 sat but only ~100-130 bright). Round blobs from either count.
+# Ball settings, filled in from the command line (--ball yellow|white).
+# Yellow values measured on the yellow ball in the lab (recording throw_20261128_145150,
+# auto exposure, 1.4-2.3 m): hue 18-32 (median ~24), colorfulness 90-255 (median
+# ~150; lower when motion-blurred), brightness 180-255. At 8 ms exposure
+# (throw_20261128_150039) the ball is round in flight but darker: brightness ~100-190
+# (median ~135), colorfulness ~140. Skin there is hue 16-17, colorfulness ~90,
+# brightness ~75, so it fails both tests; the moving-pixel test removes static things.
+BALL = {"color": "yellow", "hue_min": 18, "hue_max": 34, "sat_min": 120, "value_min": 90,
+        "loose_sat_min": 85, "loose_value_min": 130, "radius_m": 0.0254}  # 2 in ball
+# Default RGB exposure: 10 ms (SDK units of 0.1 ms) with full gain (8 ms was too dark). Auto exposure at
+# 60 fps runs ~16 ms and smears a thrown ball into a streak the shape test rejects.
+DEFAULT_RGB_EXPOSURE, DEFAULT_RGB_GAIN = 100, 128
+# Yellow is tested twice: strict (colorful) and loose (paler but bright: the
+# blurred edges of a fast ball). Round blobs from either count.
 CSV_FIELDS = ["point", "time", "source", "cam_x_cm", "cam_y_cm", "cam_z_cm", "distance_cm",
               "spread_mm", "samples", "tape_x_cm", "tape_y_cm", "tape_z_cm"]
 LOG_FIELDS = ["t_s", "state", "ball_id", "x_cm", "y_cm", "z_cm", "distance_cm", "source",
@@ -143,6 +175,22 @@ LOG_FIELDS = ["t_s", "state", "ball_id", "x_cm", "y_cm", "z_cm", "distance_cm", 
 
 GREEN, YELLOW, RED, GRAY, WHITE = (70, 240, 80), (0, 210, 255), (60, 60, 255), (150, 150, 150), (255, 255, 255)
 BLUE = (255, 170, 40)
+PATH_COLOR = (255, 0, 255)  # predicted flight path (magenta)
+# Predicted flight: free fall fitted to the last PREDICT_WINDOW_S of locked positions.
+GRAVITY_MPS2 = 9.81
+PREDICT_SECONDS = 1.2         # how far ahead to draw / look for the landing
+PREDICT_MIN_POINTS = 5
+PREDICT_MIN_SPAN_S = 0.06     # the fitted positions must cover at least this long
+PREDICT_MIN_SPEED_MPS = 1.0   # slower = carried or held, not thrown: no prediction
+PREDICT_MAX_RMS_M = 0.03      # worse fit across the line of sight = not a free flight
+PREDICT_WINDOW_S = 0.4        # fit the last this-many seconds of the locked ball
+# Positions are accurate across the picture (~1 cm) but not along the line of sight:
+# depth on a small ball often hits the wall behind it, and size-based distance is
+# rough. Measured 2026-11-28: Z jumping 136 -> 195 -> 138 -> 204 cm frame to frame.
+# So the fit weights the two directions differently and drops outliers.
+PREDICT_SIGMA_ACROSS_M = 0.01
+PREDICT_SIGMA_ALONG_M = 0.15
+PREDICT_HOLD_SECONDS = 1.0    # keep the last prediction on screen this long
 
 
 @dataclass(frozen=True)
@@ -206,11 +254,9 @@ def ball_mask(cv2, np, image, background, brightness, max_saturation, min_change
         camera's automatic brightness/white-balance adjusting to the ball.
     """
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    if BALL["color"] == "orange":
-        # Orange: a table-tennis ball is almost fully saturated (colorfulness ~240-255
-        # measured in the lab), while warm-lit white walls/pipes reach ~150-200 and
-        # skin (hands, faces) up to ~215.
-        # Hue 6-25 keeps orange and drops pure red (red boxes, the red stick on the arm).
+    if BALL["color"] == "yellow":
+        # Yellow: hue 18-34 drops skin, red boxes and the red stick on the arm
+        # (all hue < 18); see BALL above for the measured values.
         sat_min = BALL["loose_sat_min"] if loose else BALL["sat_min"]
         value_min = BALL["loose_value_min"] if loose else BALL["value_min"]
         mask = cv2.inRange(hsv, (BALL["hue_min"], sat_min, value_min),
@@ -363,10 +409,70 @@ def find_candidates(cv2, np, mask):
     return found
 
 
+PIPELINE_WINDOW = "pipeline: each detection step (white = pixel passes)"
+
+
+def pipeline_view(cv2, np, image, background, stages, candidates, scale=0.5):
+    """One picture of every detection step, left to right, top to bottom.
+
+    stages: dict with "color" (passes the color test), "changed" (differs from the
+    empty scene), "mask" (color AND changed, gaps filled) and optionally "loose"
+    (the yellow loose-color mask). Each tile is labelled with how many pixels pass,
+    so a step that wipes out the ball shows up as a tile that goes black.
+    """
+    height, width = image.shape[:2]
+    size = (round(width * scale), round(height * scale))
+
+    def tile(picture, title, detail=""):
+        if picture.ndim == 2:
+            picture = cv2.cvtColor(picture, cv2.COLOR_GRAY2BGR)
+        small = cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
+        for text, y in ((title, 18), (detail, 38)):
+            if text:
+                cv2.putText(small, text, (6, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+                cv2.putText(small, text, (6, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1)
+        return small
+
+    def as_u8(mask):
+        return np.where(mask > 0, 255, 0).astype(np.uint8)
+
+    def count(mask):
+        return f"{int(np.count_nonzero(mask))} px pass"
+
+    color, changed, mask = (as_u8(stages[k]) for k in ("color", "changed", "mask"))
+    if BALL["color"] == "yellow":
+        color_rule = (f"hue {BALL['hue_min']}-{BALL['hue_max']}  sat>={BALL['sat_min']}"
+                      f"  val>={BALL['value_min']}")
+    else:
+        color_rule = "bright, neutral or warm"
+
+    # Last tile: blobs the shape filter saw (gray outline) and the ones it kept (green).
+    blobs = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR) // 3
+    if stages.get("loose") is not None:
+        blobs[stages["loose"] > 0] = (0, 120, 120)  # loose-only yellow pixels: dim yellow
+        blobs[mask > 0] = (90, 90, 90)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(blobs, contours, -1, GRAY, 2)
+    for candidate in candidates:
+        d = candidate.detection
+        cv2.circle(blobs, (d.u, d.v), max(3, round(d.radius)), GREEN, 3)
+
+    tiles = [
+        tile(image, "1. camera frame"),
+        tile(background.astype(np.uint8), "2. learned empty scene"),
+        tile(color, "3. color test", f"{color_rule} | {count(color)}"),
+        tile(changed, "4. changed vs empty scene", count(changed)),
+        tile(mask, "5. color AND changed, gaps filled", count(mask)),
+        tile(blobs, "6. shape filter: gray=blob green=ball",
+             f"{len(contours)} blobs, {len(candidates)} kept"),
+    ]
+    return np.vstack((np.hstack(tiles[:3]), np.hstack(tiles[3:])))
+
+
 def merge_candidates(first, second):
     """Join two candidate lists; where both found the same ball, keep the bigger circle.
 
-    The strict orange test often catches only the ball's brightest middle (too small
+    The strict yellow test often catches only the ball's brightest middle (too small
     a circle = too far by size); the loose test then has the whole ball.
     """
     merged = list(first)
@@ -386,7 +492,7 @@ def merge_candidates(first, second):
 
 def size_distance_m(fx, radius_px):
     """Distance to the ball center from its apparent radius (pinhole camera)."""
-    return fx * BALL_RADIUS_M / radius_px
+    return fx * BALL["radius_m"] / radius_px
 
 
 def locate(rs, np, depth, intrinsics, detection, max_distance_m):
@@ -411,16 +517,16 @@ def locate(rs, np, depth, intrinsics, detection, max_distance_m):
     )
     if usable:
         point = np.asarray(rs.rs2_deproject_pixel_to_point(intrinsics, [u0, v0], surface))
-        center = point + BALL_RADIUS_M * point / np.linalg.norm(point)
+        center = point + BALL["radius_m"] * point / np.linalg.norm(point)
         if 0.6 * size_z <= center[2] <= 1.65 * size_z:
             if center[2] > max_distance_m:
                 return None, f"too far ({center[2]:.2f} m by depth)"
             return Measurement(detection, center, "depth"), None
         # The blob is the wrong size for that depth. For a white ball that usually
-        # means it isn't a ball. The orange color test is so specific that it's
+        # means it isn't a ball. The yellow color test is so specific that it's
         # more likely the depth patch caught the background behind a small ball,
         # so fall back to the size estimate below.
-        if BALL["color"] != "orange":
+        if BALL["color"] != "yellow":
             return None, f"wrong size for its depth ({center[2]:.2f} m)"
 
     # No usable depth: the ball may be closer than the D435's minimum range.
@@ -430,7 +536,7 @@ def locate(rs, np, depth, intrinsics, detection, max_distance_m):
             and depth is not None):
         # At this distance the camera should see depth; an all-empty white patch
         # is more likely a light, window or reflection than a ball (lights are
-        # never orange, so this check is for the white ball only).
+        # never yellow, so this check is for the white ball only).
         return None, f"no depth at {size_z:.2f} m (light or reflection?)"
     ray = np.asarray(rs.rs2_deproject_pixel_to_point(intrinsics, [u0, v0], 1.0))
     return Measurement(detection, ray * (size_z / ray[2]), "size"), None
@@ -458,7 +564,7 @@ def ball_at(cv2, np, image, u, v, brightness, max_saturation, radius_hint=None,
     # First the "changed from the empty scene" mask (cleanest), then color alone.
     masks = [] if scene_mask is None else [scene_mask]
     masks.append(ball_mask(cv2, np, image, None, brightness, max_saturation, 0))
-    if BALL["color"] == "orange":
+    if BALL["color"] == "yellow":
         masks.append(ball_mask(cv2, np, image, None, brightness, max_saturation, 0, loose=True))
     for mask in masks:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -517,6 +623,7 @@ class BallLock:
         self.next_id = 1
         self.events = []          # messages for the caller to print/show
         self.last_event = None    # (time, text) of the latest box event, for the banner
+        self.sightings = deque()  # (t, u, v) of every candidate lately, for is_still()
         self.release()
 
     def release(self, keep_lost=False):
@@ -532,8 +639,10 @@ class BallLock:
         self.last_time = -math.inf
         self.pixel_velocity = (0.0, 0.0)
         self.history = deque()    # (t, position) while locked, for speed
+        self.flight = deque()     # (t, position) while locked, for the predicted path
         self.recent = deque()     # (t, z, source) of recent sightings, for the box check
         self.lost_at = None
+        self.challenger = None    # a moving blob that may take over the lock (see update)
 
     # ----- the catch box -----
     def in_box(self, u, v, margin=0.0):
@@ -603,7 +712,7 @@ class BallLock:
         return u0 - side <= detection.u <= u1 + side and detection.v <= v1 + below
 
     def is_junk(self, detection):
-        """At a spot where an orange blob already was when the ball went in."""
+        """At a spot where a yellow blob already was when the ball went in."""
         return any(math.hypot(detection.u - u, detection.v - v) <= max(20.0, 2 * r)
                    for u, v, r in self.junk)
 
@@ -674,22 +783,75 @@ class BallLock:
             self.history.append((now, measurement.position))
             while now - self.history[0][0] > SPEED_SECONDS:
                 self.history.popleft()
+            self.flight.append((now, measurement.position))
+            while now - self.flight[0][0] > PREDICT_WINDOW_S:
+                self.flight.popleft()
+
+    def is_still(self, detection, now):
+        """Has a blob been sitting at this spot for a while (not a ball in flight)?"""
+        reach = max(STILL_PX, 0.5 * detection.radius)
+        return any(now - t >= STILL_SECONDS and math.hypot(detection.u - u, detection.v - v) <= reach
+                   for t, u, v in self.sightings)
+
+    def _remember_sightings(self, candidates, now):
+        for c in candidates:
+            self.sightings.append((now, c.detection.u, c.detection.v))
+        while self.sightings and now - self.sightings[0][0] > 2 * STILL_SECONDS:
+            self.sightings.popleft()
+
+    def _follow_challenger(self, movers, now):
+        """Track the moving blob that might be the real ball while locked on another."""
+        c = self.challenger
+        if c is not None and 0 < now - c["t"] <= 0.2:
+            dt = now - c["t"]
+            pu = c["m"].detection.u + c["vel"][0] * dt
+            pv = c["m"].detection.v + c["vel"][1] * dt
+            best = min(movers, key=lambda m: math.hypot(m.detection.u - pu, m.detection.v - pv))
+            d = best.detection
+            reach = max(40.0, 2.0 * c["m"].detection.radius) + 0.5 * math.hypot(*c["vel"]) * dt
+            if math.hypot(d.u - pu, d.v - pv) <= reach:
+                prev = c["m"].detection
+                c["vel"] = ((d.u - prev.u) / dt, (d.v - prev.v) / dt)
+                c["m"], c["t"], c["hits"] = best, now, c["hits"] + 1
+                return
+        best = max(movers, key=lambda m: m.detection.radius)
+        self.challenger = {"m": best, "t": now, "vel": (0.0, 0.0), "hits": 1}
+
+    def _should_switch(self, matched, now):
+        """Hand the lock to the challenger? Only a confirmed, moving one, and only when
+        the locked ball is missing or not moving - and never while the locked ball may
+        be vanishing into the box (that must be counted first)."""
+        c = self.challenger
+        if (c is None or c["t"] != now or c["hits"] < LOCK_FRAMES
+                or math.hypot(*c["vel"]) < MOVING_PX_PER_S):
+            return False
+        if matched is not None:
+            return math.hypot(*self.pixel_velocity) < MOVING_PX_PER_S
+        return not self.near_box(self.last.detection, self.last.position, now)
 
     def _become_locked(self, measurement, now):
         """Lock on and give the ball its number (an old one if it came out of the box)."""
         self.state = "LOCKED"
         self.locked_at = now
         self.lost_pixel = None
+        self.challenger = None
         self.history.clear()
+        self.flight.clear()
         if (self.from_box or self.taken_out) and self.in_box_balls:
             d = measurement.detection
             ball = min(self.in_box_balls,
                        key=lambda b: math.hypot(b["pixel"][0] - d.u, b["pixel"][1] - d.v))
             self.in_box_balls.remove(ball)
             self.ball_id = ball["id"]
-            self._event(now, "ball came back OUT of the box" if self.from_box else
-                        "ball is out of the box (seen away from the box)")
-            self.out_time = now
+            if self.from_box and now - ball["time"] <= UNDO_IN_BOX_SECONDS:
+                # Back at once: it only dropped out of view above the box for a moment
+                # and is still on its way in. Not a ball coming out, so the "just came
+                # out" rule must not block counting it when it really goes in.
+                self._event(now, "ball not in the box yet (seen again at once)")
+            else:
+                self._event(now, "ball came back OUT of the box" if self.from_box else
+                            "ball is out of the box (seen away from the box)")
+                self.out_time = now
             if not self.in_box_balls:
                 self.junk = []
         else:
@@ -721,38 +883,68 @@ class BallLock:
 
     def update(self, rs, np, depth, intrinsics, candidates, now, max_distance_m):
         """Advance the state machine; return (Measurement or None, shown blob, reason)."""
+        still = {id(c): self.is_still(c.detection, now) for c in candidates}
+        self._remember_sightings(candidates, now)
         if self.state == "LOCKED":
             pu, pv = self.predicted_pixel(now)
             ordered = sorted(candidates, key=lambda c: math.hypot(c.detection.u - pu,
                                                                   c.detection.v - pv))
         elif self.lost_pixel is not None and now - self.lost_time <= REACQUIRE_SECONDS:
-            # Look first where the ball vanished.
+            # Moving blobs first, then nearest to where the ball vanished.
             lu, lv, _ = self.lost_pixel
-            ordered = sorted(candidates, key=lambda c: math.hypot(c.detection.u - lu,
-                                                                  c.detection.v - lv))
+            ordered = sorted(candidates, key=lambda c: (still[id(c)], math.hypot(
+                c.detection.u - lu, c.detection.v - lv)))
         else:
-            # Prefer bigger (closer) blobs.
-            ordered = sorted(candidates, key=lambda c: -c.detection.radius)
+            # Moving blobs first (a spare ball lying in view must not win), then bigger.
+            ordered = sorted(candidates, key=lambda c: (still[id(c)], -c.detection.radius))
         shown, reason = None, "no new round ball-colored blob"
         if self.in_box_balls and self.state != "LOCKED":
             # The ball is in the box: watch the box first; elsewhere, ignore the spots
-            # where orange things already were when it went in.
+            # where yellow things already were when it went in.
             ordered = sorted((c for c in ordered
                               if self.at_box_exit(c.detection) or not self.is_junk(c.detection)),
                              key=lambda c: not self.at_box_exit(c.detection))
             reason = "ball in box - watching the box"
+        if self.state == "LOCKED":
+            # The locked ball (first blob that fits), plus any moving blobs that don't
+            # fit: one of those followed for LOCK_FRAMES frames may take over the lock.
+            matched, movers = None, []
+            for candidate in ordered[:MAX_CANDIDATES]:
+                found, why = locate(rs, np, depth, intrinsics, candidate.detection,
+                                    max_distance_m)
+                if found is None:
+                    if shown is None:
+                        shown, reason = candidate.detection, why
+                    continue
+                if matched is None and self.fits(found, now):
+                    matched = found
+                elif not still[id(candidate)]:
+                    movers.append(found)
+                elif shown is None:
+                    shown, reason = candidate.detection, "blob does not match the locked ball"
+            if movers:
+                self._follow_challenger(movers, now)
+            if self._should_switch(matched, now):
+                new, vel = self.challenger["m"], self.challenger["vel"]
+                from_box = self.came_from_box(new)
+                taken_out = bool(self.in_box_balls) and not from_box
+                self.release()
+                self.from_box, self.taken_out = from_box, taken_out
+                self._event(now, "switched to a moving ball")
+                self._become_locked(new, now)
+                self.pixel_velocity = vel
+                return new, new.detection, None
+            if matched is not None:
+                self.accept(matched, now)
+                return matched, matched.detection, None
+            if movers and shown is None:
+                shown, reason = movers[0].detection, "moving blob - checking if it is the ball"
+            ordered = []  # fall through to the "nothing acceptable" handling below
         for candidate in ordered[:MAX_CANDIDATES]:
             found, why = locate(rs, np, depth, intrinsics, candidate.detection, max_distance_m)
             if found is None:
                 if shown is None:
                     shown, reason = candidate.detection, why
-                continue
-            if self.state == "LOCKED":
-                if self.fits(found, now):
-                    self.accept(found, now)
-                    return found, found.detection, None
-                if shown is None:
-                    shown, reason = candidate.detection, "blob does not match the locked ball"
                 continue
             # SEARCHING / LOCKING / LOST: count consistent sightings.
             if self.state == "LOCKING" and self.fits(found, now):
@@ -784,7 +976,7 @@ class BallLock:
                 self.in_box_balls.append({"id": self.ball_id, "pixel": (d.u, d.v),
                                           "position": self.last.position, "time": now,
                                           "box": self.box})
-                # Whatever orange is still visible now isn't the ball: remember the spots.
+                # Whatever yellow is still visible now isn't the ball: remember the spots.
                 self.junk = [(c.detection.u, c.detection.v, c.detection.radius)
                              for c in candidates]
                 self._event(now, "ball went INTO the box")
@@ -876,16 +1068,18 @@ def tape_mask(cv2, np, hsv, tape):
     return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
 
 
-def box_distance(np, depth_m, region, fx, width_px):
+def box_distance(np, depth_m, region, fx, width_px, width_m=None):
     """(front_m, z_m) of the box from depth inside `region`, else from its apparent width."""
     values = depth_m[region]
     values = values[(values >= MIN_DEPTH_M) & (values <= 6.0)]
     if values.size >= max(20, 0.15 * np.count_nonzero(region)):
         middle = float(np.median(values))
-        values = values[np.abs(values - middle) <= 0.25]   # drop stray depth specks
-        return float(np.percentile(values, 10)), middle
+        near = values[np.abs(values - middle) <= 0.25]   # drop stray depth specks
+        # Readings split into two groups (a mesh: the box and the wall behind it) can
+        # leave nothing near the median; then keep them all.
+        return float(np.percentile(near if near.size else values, 10)), middle
     # Black surfaces often give no depth: the wider the box looks, the closer it is.
-    z = fx * BOX_WIDTH_M / width_px
+    z = fx * (BOX_WIDTH_M if width_m is None else width_m) / width_px
     return z, z
 
 
@@ -958,8 +1152,55 @@ def find_taped_box(cv2, np, hsv, depth_m, fx, previous, tape):
     return best
 
 
-def find_catch_box(cv2, np, image, depth_m, fx, previous=None, tape=None):
-    """Find the black catch box: a solid dark blob whose real size matches the box.
+def crate_mask(cv2, np, hsv, crate=None):
+    """Pixels that look like the blue crate, with the gaps in its mesh filled."""
+    c = CRATE if crate is None else crate
+    mask = cv2.inRange(hsv, (c["hue_min"], c["sat_min"], c["value_min"]), (c["hue_max"], 255, 255))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+
+
+def find_blue_crate(cv2, np, hsv, depth_m, fx, previous=None, crate=None):
+    """Find the blue crate on the gripper (the catch box): a solid blue blob whose real
+    size and shape, from depth, match the crate. Other blue things in the lab (shelf
+    parts, bins, tape, the dark teal shelf frames) are the wrong hue, size or shape.
+    Near the previous frame's box wins, so it follows the crate as the arm moves.
+
+    Returns ((u0, v0, u1, v1), front_m, width_m, height_m) or None.
+    """
+    mask = crate_mask(cv2, np, hsv, crate)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    best, best_score = None, math.inf
+    for k in range(1, count):
+        x, y, w, h, area = (int(v) for v in stats[k])
+        if area < CRATE_MIN_PIXELS or area < CRATE_MIN_FILL * w * h:
+            continue
+        if not CRATE_ASPECT_RANGE[0] <= w / h <= CRATE_ASPECT_RANGE[1]:
+            continue
+        region = labels == k
+        front, z = box_distance(np, depth_m, region, fx, w, CRATE_WIDTH_M)
+        size_only = not (depth_m[region] > 0).sum() >= max(20, 0.15 * area)
+        width_m, height_m = w * z / fx, h * z / fx
+        if not (CRATE_WIDTH_RANGE_M[0] <= width_m <= CRATE_WIDTH_RANGE_M[1]
+                and CRATE_HEIGHT_RANGE_M[0] <= height_m <= CRATE_HEIGHT_RANGE_M[1]):
+            continue
+        box = (x, y, x + w - 1, y + h - 1)
+        if previous is not None:
+            score = math.hypot((box[0] + box[2] - previous[0] - previous[2]) / 2,
+                               (box[1] + box[3] - previous[1] - previous[3]) / 2)
+        else:
+            score = 100 * (abs(width_m - CRATE_WIDTH_M) + abs(height_m - CRATE_HEIGHT_M))
+        if size_only:
+            score += 1000.0  # last resort: only if nothing is confirmed by depth
+        if score < best_score:
+            best, best_score = (box, front, width_m, height_m), score
+    return best
+
+
+def find_catch_box(cv2, np, image, depth_m, fx, previous=None, tape=None, style="crate"):
+    """Find the catch box. style "crate" (default): the blue crate on the gripper
+    (find_blue_crate). Otherwise the old printed black box: a solid dark blob whose
+    real size matches the box.
 
     With `tape` (HSV limits), the dark blob must also carry the blue tape, so
     other black things (a hat, a monitor, a sleeve) are ignored (find_taped_box).
@@ -968,6 +1209,8 @@ def find_catch_box(cv2, np, image, depth_m, fx, previous=None, tape=None):
     ((u0, v0, u1, v1), front_m, width_m, height_m) or None.
     """
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    if style == "crate":
+        return find_blue_crate(cv2, np, hsv, depth_m, fx, previous)
     if tape is not None:
         return find_taped_box(cv2, np, hsv, depth_m, fx, previous, tape)
     dark = (hsv[..., 2] < BOX_DARK_VALUE).astype(np.uint8) * 255
@@ -1072,10 +1315,145 @@ def record_rect(width, image_height):
     return x0 - 12 - BUTTON[0], y0, x0 - 12, y1
 
 
+def gravity_direction(np, path, serial):
+    """Unit "down" vector in the camera frame, and where it came from.
+
+    From the camera-to-base calibration (base z is up) when it is for this camera;
+    otherwise straight down the picture (+y), which ignores the camera's tilt (~11
+    degrees on the stand).
+    """
+    try:
+        with open(path) as handle:
+            data = json.load(handle)
+        if data.get("camera_serial") not in (None, serial):
+            raise ValueError("calibration is for another camera")
+        down = np.asarray(data["rotation"], dtype=float).T @ np.array([0.0, 0.0, -1.0])
+        return down / np.linalg.norm(down), f"gravity from {os.path.basename(path)}"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return np.array([0.0, 1.0, 0.0]), f"gravity assumed straight down the picture ({exc})"
+
+
+def fit_flight(np, samples, down):
+    """Fit a free-fall path to the locked ball's recent positions.
+
+    samples: (t, position) pairs, newest last. Solves p(t) = p0 + v t + g t^2 / 2
+    with g known (GRAVITY_MPS2 along `down`), t relative to the newest sample, by
+    least squares that trusts each point PREDICT_SIGMA_ACROSS_M across its line of
+    sight and PREDICT_SIGMA_ALONG_M along it; points far off the fit are dropped
+    and it is fitted again. Returns {"t", "p0", "v", "rms"} (rms across the line of
+    sight) or None: too little data or motion, or not a free flight (a carried ball).
+    """
+    if len(samples) < PREDICT_MIN_POINTS:
+        return None
+    t = np.array([s[0] for s in samples], dtype=float)
+    t = t - t[-1]
+    if -t[0] < PREDICT_MIN_SPAN_S:
+        return None
+    p = np.array([s[1] for s in samples], dtype=float)
+    rays = p / np.linalg.norm(p, axis=1, keepdims=True)
+    target = p - 0.5 * np.outer(t ** 2, GRAVITY_MPS2 * down)
+    keep = np.ones(len(t), bool)
+    for _ in range(3):
+        if keep.sum() < PREDICT_MIN_POINTS:
+            return None
+        normal, rhs = np.zeros((6, 6)), np.zeros(6)
+        for i in np.nonzero(keep)[0]:
+            along = np.outer(rays[i], rays[i])
+            weight = ((np.eye(3) - along) / PREDICT_SIGMA_ACROSS_M ** 2
+                      + along / PREDICT_SIGMA_ALONG_M ** 2)
+            jac = np.hstack([np.eye(3), t[i] * np.eye(3)])
+            normal += jac.T @ weight @ jac
+            rhs += jac.T @ weight @ target[i]
+        solution = np.linalg.solve(normal, rhs)
+        error = target - (solution[:3] + np.outer(t, solution[3:]))
+        along_err = np.sum(error * rays, axis=1)
+        across_err = np.linalg.norm(error - rays * along_err[:, None], axis=1)
+        new = ((np.abs(along_err) <= 2.5 * PREDICT_SIGMA_ALONG_M)
+               & (across_err <= 3 * PREDICT_SIGMA_ACROSS_M))
+        if (new == keep).all():
+            break
+        keep = new
+    if keep.sum() < PREDICT_MIN_POINTS:
+        return None
+    p0, v = solution[:3], solution[3:]
+    rms = float(np.sqrt(np.mean(across_err[keep] ** 2)))
+    if np.linalg.norm(v) < PREDICT_MIN_SPEED_MPS or rms > PREDICT_MAX_RMS_M:
+        return None
+    return {"t": float(samples[-1][0]), "p0": p0, "v": v, "rms": rms}
+
+
+def predict_landing(rs, np, intrinsics, fit, down, box, front_m, box_depth_m):
+    """Where the fitted path comes down through the box's opening height.
+
+    The opening is taken as the horizontal plane through the top edge of the box
+    outline, at the middle of the box's depth. Returns (time_s, point, in_box,
+    miss_m) or None when the path never comes down through it within PREDICT_SECONDS.
+    """
+    u0, v0, u1, _ = box
+    middle = front_m + box_depth_m / 2
+    top = np.asarray(rs.rs2_deproject_pixel_to_point(intrinsics, [(u0 + u1) / 2, v0], middle))
+    g = GRAVITY_MPS2 * down
+    # Height above the opening along "up": h(t) = -down.(p0 + v t + g t^2/2 - top).
+    a, b, c = -0.5 * float(down @ g), -float(down @ fit["v"]), -float(down @ (fit["p0"] - top))
+    disc = b * b - 4 * a * c
+    if a == 0 or disc < 0:
+        return None
+    roots = sorted(r for r in ((-b - disc ** 0.5) / (2 * a), (-b + disc ** 0.5) / (2 * a)) if r > 0)
+    # Coming DOWN through the plane: the later crossing (the earlier one is on the way up).
+    crossing = [r for r in roots if float(down @ (fit["v"] + g * r)) > 0]
+    if not crossing or crossing[0] > PREDICT_SECONDS:
+        return None
+    when = crossing[0]
+    point = fit["p0"] + fit["v"] * when + 0.5 * g * when ** 2
+    # Offset from the opening's center, in the horizontal plane: sideways and in depth.
+    side = np.array([1.0, 0.0, 0.0]) - down * down[0]
+    side /= np.linalg.norm(side)
+    ahead = np.cross(down, side)
+    offset = point - top
+    half_width = 0.5 * (u1 - u0) * middle / intrinsics.fx
+    across = max(0.0, abs(float(offset @ side)) - half_width)
+    deep = max(0.0, abs(float(offset @ ahead)) - box_depth_m / 2)
+    miss = math.hypot(across, deep)
+    return when, point, miss == 0.0, miss
+
+
+def flight_overlay(rs, np, intrinsics, fit, down, landing):
+    """Pixels of the predicted path (up to the landing, or PREDICT_SECONDS) for draw()."""
+    g = GRAVITY_MPS2 * down
+    end = landing[0] if landing is not None else PREDICT_SECONDS
+    path = []
+    for t in np.linspace(0.0, end, 40):
+        p = fit["p0"] + fit["v"] * t + 0.5 * g * t * t
+        if p[2] < MIN_DEPTH_M:
+            break
+        u, v = rs.rs2_project_point_to_pixel(intrinsics, [float(x) for x in p])
+        if not (-intrinsics.width <= u <= 2 * intrinsics.width
+                and -intrinsics.height <= v <= 2 * intrinsics.height):
+            break
+        path.append((u, v))
+    spot = None
+    if landing is not None:
+        spot = rs.rs2_project_point_to_pixel(intrinsics, [float(x) for x in landing[1]])
+    return {"path": path, "landing": spot,
+            "in_box": landing is not None and landing[2]}
+
+
 def draw(cv2, np, image, ball, banner, banner_color, headline, lines, color, box=None,
-         box_label="BOX", button_text="CAPTURE 10", record_text=None):
-    """Show the video (enlarged) with a state banner and a readable panel underneath."""
+         box_label="BOX", button_text="CAPTURE 10", record_text=None, flight=None):
+    """Show the video (enlarged) with a state banner and a readable panel underneath.
+
+    flight: the predicted path from flight_overlay() (drawn in magenta, landing spot
+    green inside the box, red outside), or None.
+    """
     preview = cv2.resize(image, None, fx=SCALE, fy=SCALE)
+    if flight is not None and len(flight["path"]) >= 2:
+        points = np.array([[u * SCALE, v * SCALE] for u, v in flight["path"]], np.int32)
+        cv2.polylines(preview, [points], False, PATH_COLOR, 3, cv2.LINE_AA)
+        if flight["landing"] is not None:
+            spot = (round(flight["landing"][0] * SCALE), round(flight["landing"][1] * SCALE))
+            mark = GREEN if flight["in_box"] else RED
+            cv2.drawMarker(preview, spot, mark, cv2.MARKER_TILTED_CROSS, 28, 4, cv2.LINE_AA)
+            cv2.circle(preview, spot, 16, mark, 2, cv2.LINE_AA)
     if box is not None:
         u0, v0, u1, v1 = (round(c * SCALE) for c in box)
         cv2.rectangle(preview, (u0, v0), (u1, v1), BLUE, 2)
@@ -1194,7 +1572,7 @@ class Recorder:
         i = self.intrinsics
         meta = {"camera_serial": self.serial, "fps": self.fps, "frames": len(self.rows),
                 "depth_units_m": self.units, "ball": BALL["color"],
-                "ball_radius_m": BALL_RADIUS_M,
+                "ball_radius_m": BALL["radius_m"],
                 "intrinsics": {"width": i.width, "height": i.height, "fx": i.fx, "fy": i.fy,
                                "ppx": i.ppx, "ppy": i.ppy, "model": str(i.model),
                                "coeffs": list(i.coeffs)},
@@ -1221,10 +1599,11 @@ class VisionTracker:
         self.lock.box_depth_m = args.box_depth
         self.box_auto = not args.manual_box
         self.tape = None if args.no_box_tape else TAPE
+        self.box_style = "black" if args.no_box_tape else args.box
         self.learn_frames = max(1, round(LEARN_SECONDS * args.fps))
         self.relearn()
         self.box_info, self.box_seen = None, -math.inf
-        self.mask = self.candidates = self.depth_m = self.found_box = None
+        self.mask = self.candidates = self.depth_m = self.found_box = self.stages = None
 
     @property
     def learning(self):
@@ -1249,8 +1628,8 @@ class VisionTracker:
         """Find ball candidates and (automatically) the catch box in this frame."""
         cv2, np, args, lock = self.cv2, self.np, self.args, self.lock
         where = None
-        if BALL["color"] == "orange":
-            # Only orange pixels can be the ball: compare just those with the empty scene.
+        if BALL["color"] == "yellow":
+            # Only yellow pixels can be the ball: compare just those with the empty scene.
             hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
             where = cv2.inRange(hsv, (BALL["hue_min"], min(BALL["sat_min"], BALL["loose_sat_min"]),
                                       min(BALL["value_min"], BALL["loose_value_min"])),
@@ -1259,18 +1638,31 @@ class VisionTracker:
         self.mask = ball_mask(cv2, np, image, self.background, args.brightness,
                               args.max_saturation, args.min_change, changed=changed)
         self.candidates = find_candidates(cv2, np, self.mask)
-        if BALL["color"] == "orange":
+        loose_mask = None
+        if BALL["color"] == "yellow":
             loose_mask = ball_mask(cv2, np, image, self.background, args.brightness,
                                    args.max_saturation, args.min_change, loose=True,
                                    changed=changed)
             self.candidates = merge_candidates(self.candidates,
                                                find_candidates(cv2, np, loose_mask))
+        self.stages = None
+        if getattr(args, "show_pipeline", False):
+            # Debug only: redo the color test and the scene comparison over the
+            # whole frame (the fast path above only compares yellow pixels).
+            self.stages = {
+                "color": ball_mask(cv2, np, image, None, args.brightness,
+                                   args.max_saturation, args.min_change),
+                "changed": scene_changed(np, image, self.background, args.min_change, cv2),
+                "mask": self.mask,
+                "loose": loose_mask,
+            }
         self.depth_m = self.found_box = None
         if self.box_auto and aligned is not None:
             self.depth_m = (np.asanyarray(aligned.get_data()).astype(np.float32)
                             * aligned.get_units())
             self.found_box = find_catch_box(cv2, np, image, self.depth_m, self.intrinsics.fx,
-                                            lock.box, self.tape)
+                                            lock.box, self.tape if self.box_style == "taped"
+                                            else None, style=self.box_style)
             if self.found_box is not None:
                 lock.box, lock.box_front_m, w_m, h_m = self.found_box
                 if args.box_distance is not None:
@@ -1309,6 +1701,10 @@ def measure(rs, cv2, np, pipeline, profile, args):
     tracker = VisionTracker(rs, cv2, np, intrinsics, args)
     lock = tracker.lock
     averager = Averager()
+    down, down_source = gravity_direction(
+        np, args.gravity_from, profile.get_device().get_info(rs.camera_info.serial_number))
+    print(f"Predicted path: {down_source}", flush=True)
+    prediction = None   # (time, flight_overlay dict, panel text) of the latest throw
     shown_position = None   # last locked reading, kept on screen for HOLD_SECONDS
     previous_numbers = (None, None)
     last_print = -math.inf
@@ -1318,9 +1714,8 @@ def measure(rs, cv2, np, pipeline, profile, args):
     started = time.monotonic()
     pending_box = []   # a newly dragged (manual) box waiting for its depth to be measured
     if tracker.box_auto:
-        print("Catch box: found automatically (black, about 15 x 10 cm"
-              + (")" if args.no_box_tape else ", with the BLUE TAPE on it)")
-              + ". Press k to draw it by hand instead.", flush=True)
+        print("Catch box: found automatically (" + BOX_DESCRIPTION[tracker.box_style]
+              + "). Press k to draw it by hand instead.", flush=True)
     else:
         lock.box, lock.box_front_m = load_box(args.box_file)
         if args.box_distance is not None:
@@ -1419,9 +1814,15 @@ def measure(rs, cv2, np, pipeline, profile, args):
             mask, candidates = tracker.mask, tracker.candidates
             if args.show_mask:
                 cv2.imshow("ball mask (white = could be the ball)", mask)
-                if not args.no_box_tape:
+                if tracker.box_style == "crate":
+                    cv2.imshow("crate mask (white = counted as the blue crate)",
+                               crate_mask(cv2, np, cv2.cvtColor(image, cv2.COLOR_BGR2HSV)))
+                elif tracker.box_style == "taped":
                     cv2.imshow("tape mask (white = counted as the box's blue tape)",
                                tape_mask(cv2, np, cv2.cvtColor(image, cv2.COLOR_BGR2HSV), TAPE))
+            if tracker.stages is not None:
+                cv2.imshow(PIPELINE_WINDOW, pipeline_view(cv2, np, image, tracker.background,
+                                                          tracker.stages, candidates))
             if tracker.depth_m is not None:
                 depth_m, found_box = tracker.depth_m, tracker.found_box
                 if capture["left"] > 0:
@@ -1556,6 +1957,25 @@ def measure(rs, cv2, np, pipeline, profile, args):
             else:
                 banner, banner_color = "SEARCHING - put the ball in view or click it", YELLOW
 
+            if lock.state == "LOCKED" and found is not None:
+                fit = fit_flight(np, lock.flight, down)
+                if fit is not None:
+                    landing = None
+                    if lock.box is not None and lock.box_front_m is not None:
+                        landing = predict_landing(rs, np, intrinsics, fit, down, lock.box,
+                                                  lock.box_front_m, lock.box_depth_m)
+                    if landing is None:
+                        text = ("predicted path: does not come down at the box"
+                                if lock.box is not None else "predicted path (box not found)")
+                    elif landing[2]:
+                        text = f"predicted: lands IN THE BOX in {landing[0]:.2f} s"
+                    else:
+                        text = (f"predicted: misses the box by {100 * landing[3]:.0f} cm "
+                                f"(in {landing[0]:.2f} s)")
+                    prediction = (now, flight_overlay(rs, np, intrinsics, fit, down, landing),
+                                  text)
+            if prediction is not None and now - prediction[0] > PREDICT_HOLD_SECONDS:
+                prediction = None
             held = (found is None and shown_position is not None
                     and now - lock.last_time <= HOLD_SECONDS)
             boxed_recently = lock.state != "LOCKED" and bool(lock.in_box_balls)
@@ -1600,8 +2020,8 @@ def measure(rs, cv2, np, pipeline, profile, args):
             lines.append(f"Ball in box: {'YES' if in_now else 'NO'}   |   "
                          f"X right+ Y down+ Z out")
             if lock.box is None:
-                lines.append(("catch box not found (black, ~15 x 10 cm)" if args.no_box_tape
-                               else "catch box not found (black + blue tape)") if tracker.box_auto else
+                lines.append(("catch box not found (" + BOX_DESCRIPTION[tracker.box_style] + ")")
+                             if tracker.box_auto else
                              "no box marked: press k, then drag around the catch box")
             elif tracker.box_auto:
                 lines.append(f"catch box found automatically, front wall at "
@@ -1610,6 +2030,8 @@ def measure(rs, cv2, np, pipeline, profile, args):
                 lines.append("box distance unknown: in-box uses the outline only")
             else:
                 lines.append(f"box front wall at {100 * lock.box_front_m:.0f} cm")
+            if prediction is not None:
+                lines.append(prediction[2])
             lines.append("click=lock r=release s=save b=relearn k=draw box c=reset q=quit")
 
             if now - last_print >= 0.2:
@@ -1633,7 +2055,8 @@ def measure(rs, cv2, np, pipeline, profile, args):
                        button_text=(f"SAVING {capture['count']}/{CAPTURE_FRAMES}"
                                     if capture["left"] > 0 else "CAPTURE 10"),
                        record_text=(f"STOP {now - recorder.started:4.1f}s" if recorder.active
-                                    else "RECORD"))
+                                    else "RECORD"),
+                       flight=None if prediction is None else prediction[1])
             if key in (ord("q"), 27) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                 break
             if key == ord("b"):
@@ -1675,30 +2098,38 @@ def build_parser(description=__doc__):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fps", type=int, choices=(30, 60), default=30,
                         help="RGB and depth frame rate (default 30; 60 needs USB 3)")
-    parser.add_argument("--rgb-exposure", type=float, default=None,
-                        help="Manual RGB exposure in raw SDK units; default leaves auto setting unchanged")
-    parser.add_argument("--rgb-gain", type=float, default=None,
-                        help="Manual RGB gain in raw SDK units; default unchanged")
+    parser.add_argument("--rgb-exposure", type=float, default=DEFAULT_RGB_EXPOSURE,
+                        help="Manual RGB exposure in raw SDK units of 0.1 ms "
+                             f"(default {DEFAULT_RGB_EXPOSURE} = 10 ms, short enough that a thrown "
+                             "ball stays round)")
+    parser.add_argument("--rgb-gain", type=float, default=DEFAULT_RGB_GAIN,
+                        help=f"Manual RGB gain in raw SDK units (default {DEFAULT_RGB_GAIN})")
+    parser.add_argument("--auto-exposure", action="store_true",
+                        help="Leave the camera's own exposure and gain alone "
+                             "(ignores --rgb-exposure/--rgb-gain)")
     parser.add_argument("--width", type=int, default=848,
                         help="Color and depth width: 848 (16:9, ~69 deg wide, default) or 640 (4:3, ~55 deg)")
     parser.add_argument("--height", type=int, default=480, help="Color and depth height (default 480)")
-    parser.add_argument("--ball", choices=("white", "orange"), default="white",
-                        help="Ball color (default white)")
-    parser.add_argument("--hue-min", type=int, default=6,
-                        help="Orange only: lowest hue counted as orange, 0-179 (default 6)")
-    parser.add_argument("--hue-max", type=int, default=25,
-                        help="Orange only: highest hue counted as orange, 0-179 (default 25)")
-    parser.add_argument("--sat-min", type=int, default=235,
-                        help="Orange only: lowest colorfulness counted as orange (default 235;"
-                             " skin under warm light reaches ~215, the ball ~240-255)")
-    parser.add_argument("--value-min", type=int, default=100,
-                        help="Orange only: lowest brightness counted as orange (default 100)")
+    parser.add_argument("--ball", choices=("yellow", "white"), default="yellow",
+                        help="Ball color (default yellow)")
+    parser.add_argument("--ball-diameter-mm", type=float, default=2000 * BALL["radius_m"],
+                        help="Ball diameter in mm; its apparent size gives the distance when "
+                             f"depth is missing (default {2000 * BALL['radius_m']:.1f} = 2 in)")
+    parser.add_argument("--hue-min", type=int, default=BALL["hue_min"],
+                        help=f"Yellow only: lowest hue counted as the ball, 0-179 (default {BALL['hue_min']})")
+    parser.add_argument("--hue-max", type=int, default=BALL["hue_max"],
+                        help=f"Yellow only: highest hue counted as the ball, 0-179 (default {BALL['hue_max']})")
+    parser.add_argument("--sat-min", type=int, default=BALL["sat_min"],
+                        help="Yellow only: lowest colorfulness counted as the ball "
+                             f"(default {BALL['sat_min']})")
+    parser.add_argument("--value-min", type=int, default=BALL["value_min"],
+                        help=f"Yellow only: lowest brightness counted as the ball (default {BALL['value_min']})")
     parser.add_argument("--loose-sat-min", type=int, default=BALL["loose_sat_min"],
-                        help="Orange only: second, looser colorfulness test for dimmer or "
+                        help="Yellow only: second, looser colorfulness test for dimmer or "
                              f"farther balls (default {BALL['loose_sat_min']})")
     parser.add_argument("--loose-value-min", type=int, default=BALL["loose_value_min"],
-                        help="Orange only: brightness the looser test also needs "
-                             f"(default {BALL['loose_value_min']}; skin is ~100-130)")
+                        help="Yellow only: brightness the looser test also needs "
+                             f"(default {BALL['loose_value_min']})")
     parser.add_argument("--brightness", type=int, default=120,
                         help="Minimum ball-pixel brightness, 0-255 (default 120)")
     parser.add_argument("--max-saturation", type=int, default=130,
@@ -1707,6 +2138,10 @@ def build_parser(description=__doc__):
                         help="How different from the empty scene a pixel must be (default 30)")
     parser.add_argument("--show-mask", action="store_true",
                         help="Also show which pixels count as possible ball")
+    parser.add_argument("--show-pipeline", action="store_true",
+                        help="Also show a window with every detection step: camera frame, "
+                             "learned empty scene, color test, change test, final mask, "
+                             "and the blobs the shape filter kept")
     parser.add_argument("--max-distance", type=float, default=math.inf,
                         help="Ignore anything farther than this, meters (default: no limit)")
     parser.add_argument("--output", default="ball_measurements.csv",
@@ -1719,8 +2154,18 @@ def build_parser(description=__doc__):
                              "overrides the depth-measured value")
     parser.add_argument("--box-depth", type=float, default=0.15,
                         help="Box depth, front wall to back wall, meters (default 0.15)")
+    parser.add_argument("--gravity-from",
+                        default=os.path.join(os.path.dirname(os.path.dirname(
+                            os.path.abspath(__file__))), "calibration", "camera_to_base.json"),
+                        help="Camera-to-base calibration used only for the direction of gravity "
+                             "in the predicted path (default calibration/camera_to_base.json; "
+                             "if missing, gravity is taken as straight down the picture)")
+    parser.add_argument("--box", choices=("crate", "taped", "black"), default="crate",
+                        help="Which catch box to find: the blue crate on the gripper (default), "
+                             "or the old printed black box with its blue tape stripes (taped) "
+                             "or without (black)")
     parser.add_argument("--no-box-tape", action="store_true",
-                        help="Accept any black box-sized blob as the box (no blue tape needed)")
+                        help="Same as --box black (old printed box, no tape needed)")
     parser.add_argument("--tape-hue-min", type=int, default=TAPE["hue_min"],
                         help=f"Blue tape: lowest hue, 0-179 (default {TAPE['hue_min']})")
     parser.add_argument("--tape-hue-max", type=int, default=TAPE["hue_max"],
@@ -1743,11 +2188,15 @@ def build_parser(description=__doc__):
 
 def apply_settings(parser, args):
     """Copy color settings from the options into BALL/TAPE and check the options."""
+    if args.auto_exposure:
+        args.rgb_exposure = args.rgb_gain = None
     TAPE.update(hue_min=args.tape_hue_min, hue_max=args.tape_hue_max,
                 sat_min=args.tape_sat_min, value_min=args.tape_value_min)
     BALL.update(loose_sat_min=args.loose_sat_min, loose_value_min=args.loose_value_min)
     BALL.update(color=args.ball, hue_min=args.hue_min, hue_max=args.hue_max, sat_min=args.sat_min,
-                value_min=args.value_min)
+                value_min=args.value_min, radius_m=args.ball_diameter_mm / 2000)
+    if args.ball_diameter_mm <= 0:
+        parser.error("--ball-diameter-mm must be positive")
     if not 0 <= args.brightness <= 255:
         parser.error("--brightness must be between 0 and 255")
     if not args.max_distance > MIN_DEPTH_M:

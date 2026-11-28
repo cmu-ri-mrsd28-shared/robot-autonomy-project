@@ -1,6 +1,6 @@
 """ROS 1 camera node: publish the tracked ball for the catching model (model_node).
 
-Runs the same vision pipeline as measure_ball.py (lock-on tracking of the orange
+Runs the same vision pipeline as measure_ball.py (lock-on tracking of the yellow
 ball, catch box found by its tape stripes, "ball in box" detection) on the
 RealSense, converts the ball into the Franka base frame with the camera
 calibration, and publishes the three camera topics model_node.py subscribes to
@@ -22,7 +22,7 @@ disappeared is "hidden" with in-box unknown.
 
 Run on the computer with the camera, with ROS 1 sourced, from the project folder:
 
-  python3 -B scripts/ball_vision_node.py --ball orange \\
+  python3 -B scripts/ball_vision_node.py \\
       --calibration calibration/camera_to_base.json --preview
 
 Keep the ball out of view for the first 1.5 s while it learns the empty scene.
@@ -211,7 +211,6 @@ def main():
                         help="Camera-to-Franka-base calibration JSON (camera_to_base.json)")
     parser.add_argument("--preview", action="store_true",
                         help="Also show the camera window (needs a desktop)")
-    parser.set_defaults(ball="orange")
     args = parser.parse_args(rospy.myargv()[1:])
     mb.apply_settings(parser, args)
 
