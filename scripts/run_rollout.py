@@ -8,23 +8,18 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from sb3_contrib import CrossQ
-from catchbox.learning.environment import CatchCore
-from catchbox.learning.limited_pose_environment import LimitedPoseCatchCore
+from steady_motion_sensing import SteadyMotionObservationCore
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seed', type=int, default=42, help='Throw seed (default: 42)')
-    parser.add_argument('--model', choices=['thin', 'original'], default='thin', help='Policy to run (default: thin)')
+    parser.add_argument('--model', type=Path, default=PROJECT_ROOT / 'artifacts/steady-motion-22-model/final_model.zip', help='22-input policy checkpoint')
     parser.add_argument('--no-view', action='store_true', help='Run without opening the MuJoCo viewer')
     args = parser.parse_args()
 
-    if args.model == 'thin':
-        checkpoint = PROJECT_ROOT / 'artifacts/limited-thin-model/final_model.zip'
-        env = LimitedPoseCatchCore(seed=args.seed)
-    else:
-        checkpoint = PROJECT_ROOT / 'artifacts/original-model/box/final_model.zip'
-        env = CatchCore('box', seed=args.seed, printed_box=True, printed_box_variant='original')
+    checkpoint = args.model
+    env = SteadyMotionObservationCore(seed=args.seed)
     model = CrossQ.load(str(checkpoint), device='cpu')
     observation = env.reset(seed=args.seed)
     viewer = None

@@ -3,8 +3,7 @@ from pathlib import Path
 import hashlib
 import numpy as np
 
-DEFAULT_ACTOR = Path(__file__).resolve().parents[2] / 'artifacts' / 'limited-thin-model' / 'actor.npz'
-STEADY_MOTION_ACTOR = Path(__file__).resolve().parents[2] / 'artifacts' / 'steady-motion-model' / 'actor.npz'
+DEFAULT_ACTOR = Path(__file__).resolve().parents[2] / 'artifacts' / 'steady-motion-22-model' / 'actor.npz'
 
 class Actor:
     def __init__(self, path=DEFAULT_ACTOR, checkpoint=None):
@@ -15,8 +14,8 @@ class Actor:
             raise ValueError('Actor checkpoint or checksum missing')
         digest=hashlib.sha256(checkpoint.read_bytes()).hexdigest()
         if str(self.weights['checkpoint_sha256'])!=digest:raise ValueError('Actor does not match saved checkpoint; re-export')
-        expected={'n0_mean':(25,), 'n0_var':(25,), 'n0_scale':(25,), 'n0_bias':(25,),
-                  'w1':(128,25),'b1':(128,), 'n1_mean':(128,), 'n1_var':(128,), 'n1_scale':(128,), 'n1_bias':(128,),
+        expected={'n0_mean':(22,), 'n0_var':(22,), 'n0_scale':(22,), 'n0_bias':(22,),
+                  'w1':(128,22),'b1':(128,), 'n1_mean':(128,), 'n1_var':(128,), 'n1_scale':(128,), 'n1_bias':(128,),
                   'w2':(128,128),'b2':(128,), 'n2_mean':(128,), 'n2_var':(128,), 'n2_scale':(128,), 'n2_bias':(128,),
                   'w3':(3,128),'b3':(3,)}
         if any(k not in self.weights or self.weights[k].shape!=shape or not np.isfinite(self.weights[k]).all() for k,shape in expected.items()):
@@ -27,7 +26,7 @@ class Actor:
         return (x-w[prefix+'mean']) / np.sqrt(w[prefix+'var']+np.float32(.001)) * w[prefix+'scale'] + w[prefix+'bias']
     def predict(self, observation):
         x=np.asarray(observation,dtype=np.float32)
-        if x.shape!=(25,) or not np.isfinite(x).all():raise ValueError('Expected 25 finite observations')
+        if x.shape!=(22,) or not np.isfinite(x).all():raise ValueError('Expected 22 finite observations')
         w=self.weights
         x=self._norm(x,0);x=np.maximum(w['w1']@x+w['b1'],0)
         x=self._norm(x,1);x=np.maximum(w['w2']@x+w['b2'],0)

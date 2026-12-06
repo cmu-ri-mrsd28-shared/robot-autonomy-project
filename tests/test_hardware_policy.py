@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from catchbox.hardware.policy import Actor
 from catchbox.hardware.policy_frame import PolicyFrame
-from catchbox.hardware.observation import build_observation,build_steady_observation,interception
+from catchbox.hardware.observation import build_steady_observation,interception
 from catchbox.hardware.panda_kinematics import PandaKinematics,tool_pose
 
 SETTINGS={'calibration':{'origin_xyz_m':[.48,.01,.3]},'policy':{'sim_start_opening_m':[.5547317061010182,0,.17904387158518817], 'sim_workspace_center_m':[.45723170610101843,0,.09904387158518815], 'sim_workspace_radius_m':.2,'action_scale_m':[.23,.23,.13],'action_z_range_m':[-.13,.08]}}
@@ -11,15 +11,16 @@ def test_ballistic_crossing_and_missing_prediction_zeros():
     frame=PolicyFrame(SETTINGS);origin=np.array(SETTINGS['calibration']['origin_xyz_m']);ball=origin+[.1,0,.4]
     pred=interception(ball,[0,0,-1],origin[2]);assert pred is not None
     assert pred[0][2]==pytest.approx(origin[2]);assert pred[2]>0 and pred[1][2]<0
-    obs=build_observation(frame,origin,[0,0,0],[0,0,0],ball,[0,0,-1],True)
-    np.testing.assert_allclose(obs[15:22],0);assert obs[22:25].tolist()==[1,0,1]
-    with pytest.raises(ValueError):build_observation(frame,origin,[0,0,0],[0,0,0],ball,[0,0,-1],None)
+    obs=build_steady_observation(frame,origin,[0,0,0],ball,[0,0,-1],2,1)
+    np.testing.assert_allclose(obs[12:19],0);assert obs[19:22].tolist()==[1,0,1]
+    with pytest.raises(ValueError):build_steady_observation(frame,origin,[0,0,0],ball,[0,0,-1],2,9)
+
 
 def test_numpy_actor_matches_saved_policy():
     from sb3_contrib import CrossQ
-    model=CrossQ.load('artifacts/limited-thin-model/final_model.zip',device='cpu')
+    model=CrossQ.load('artifacts/steady-motion-22-model/final_model.zip',device='cpu')
     actor=Actor();rng=np.random.default_rng(7)
-    for obs in rng.uniform(-3,3,(100,25)).astype(np.float32):
+    for obs in rng.uniform(-3,3,(100,22)).astype(np.float32):
         np.testing.assert_allclose(actor.predict(obs),model.predict(obs,deterministic=True)[0],rtol=1e-4,atol=1e-4)
 
 def test_robot_opening_twist_matches_finite_displacement():
@@ -28,17 +29,6 @@ def test_robot_opening_twist_matches_finite_displacement():
     np.testing.assert_allclose(v,(kin.position(q+dq*dt)-kin.position(q-dq*dt))/(2*dt),atol=1e-8)
     rp=tool_pose(q+dq*dt)[:3,:3];rm=tool_pose(q-dq*dt)[:3,:3];skew=((rp-rm)/(2*dt))@r.T
     np.testing.assert_allclose(w,[skew[2,1],skew[0,2],skew[1,0]],atol=1e-8)
-
-
-def test_observation_matches_simulator_at_same_state():
-    from catchbox.learning.pose_environment import PoseCatchCore
-    e=PoseCatchCore(seed=5)
-    origin=e.sim.nominal_opening.copy()
-    settings={**SETTINGS,'calibration':{'origin_xyz_m':origin.tolist()},'policy':{**SETTINGS['policy'],'sim_start_opening_m':origin.tolist()}}
-    frame=PolicyFrame(settings)
-    box,linear,angular,in_box=e.box_ball_state();ball=e.sim.read()
-    obs=build_observation(frame,box,linear,angular,ball.position,ball.velocity,in_box)
-    np.testing.assert_allclose(obs,e.observation(),atol=1e-5)
 
 
 def test_model_node_gates_throw_and_predicted_intercept(monkeypatch):
@@ -134,21 +124,12 @@ def test_model_node_throw_gate_is_off_by_default(monkeypatch):
 
 def test_steady_observation_hidden_and_visible_states():
     frame=PolicyFrame(SETTINGS); box=np.array(SETTINGS['calibration']['origin_xyz_m']);ball=box+[.1,0,.4]
-    hidden=build_steady_observation(frame,box,[0]*3,[0]*3,None,None,0,-1)
-    np.testing.assert_array_equal(hidden[9:22],np.zeros(13))
-    assert hidden[22:25].tolist()==[0,0,-1]
-    visible=build_steady_observation(frame,box,[0]*3,[0]*3,ball,[5,5,5],1,0)
-    np.testing.assert_allclose(visible[9:12],ball-frame.offset,rtol=1e-6,atol=1e-7)
-    np.testing.assert_array_equal(visible[12:22],np.zeros(10))
-    assert visible[22:25].tolist()==[0,0,0]
-    tracked=build_steady_observation(frame,box,[0]*3,[0]*3,ball,[0,0,-1],2,0)
-    assert tracked[22:25].tolist()==[1,1,0]
-
-
-def test_steady_actor_matches_checkpoint():
-    from sb3_contrib import CrossQ
-    from catchbox.hardware.policy import STEADY_MOTION_ACTOR
-    model=CrossQ.load('artifacts/steady-motion-model/final_model.zip',device='cpu')
-    actor=Actor(STEADY_MOTION_ACTOR);rng=np.random.default_rng(42)
-    for obs in rng.uniform(-3,3,(100,25)).astype(np.float32):
-        np.testing.assert_allclose(actor.predict(obs),model.predict(obs,deterministic=True)[0],rtol=1e-4,atol=1e-4)
+    hidden=build_steady_observation(frame,box,[0]*3,None,None,0,-1)
+    np.testing.assert_array_equal(hidden[6:19],np.zeros(13))
+    assert hidden[19:22].tolist()==[0,0,-1]
+    visible=build_steady_observation(frame,box,[0]*3,ball,[5,5,5],1,0)
+    np.testing.assert_allclose(visible[6:9],ball-frame.offset,rtol=1e-6,atol=1e-7)
+    np.testing.assert_array_equal(visible[9:19],np.zeros(10))
+    assert visible[19:22].tolist()==[0,0,0]
+    tracked=build_steady_observation(frame,box,[0]*3,ball,[0,0,-1],2,0)
+    assert tracked[19:22].tolist()==[1,1,0]

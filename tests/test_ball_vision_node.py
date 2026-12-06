@@ -25,7 +25,7 @@ from catchbox.hardware import model_node  # noqa: E402
 from catchbox.hardware.calibration import BASE_LINK  # noqa: E402
 from catchbox.hardware.observation import build_steady_observation  # noqa: E402
 from catchbox.hardware.panda_kinematics import PandaKinematics  # noqa: E402
-from catchbox.hardware.policy import Actor, STEADY_MOTION_ACTOR  # noqa: E402
+from catchbox.hardware.policy import Actor  # noqa: E402
 from catchbox.hardware.policy_frame import PolicyFrame  # noqa: E402
 
 # The lab calibration (calibration/camera_to_base.json, 21 poses).
@@ -120,9 +120,9 @@ def test_velocity_matches_the_training_camera_estimator():
     np.testing.assert_allclose(v, true_v, atol=1e-6)
 
 
-def test_published_ball_gives_the_same_25_inputs_as_in_training():
+def test_published_ball_gives_the_same_22_inputs_as_in_training():
     frame = PolicyFrame(SETTINGS)
-    actor = Actor(STEADY_MOTION_ACTOR)
+    actor = Actor()
     box_p, box_v, box_w = box_state()
     output = node.BallOutput(np, CALIBRATION)
     sim = CameraEstimator(noise_m=0.0)
@@ -136,21 +136,21 @@ def test_published_ball_gives_the_same_25_inputs_as_in_training():
         assert msg.header.frame_id == BASE_LINK and msg.header.stamp == "stamp"
         position, velocity, _ = model_node.odom_values(msg)
         np.testing.assert_allclose(position, p, atol=1e-9)   # calibration round trip
-        obs = build_steady_observation(frame, box_p, box_v, box_w, position, velocity,
+        obs = build_steady_observation(frame, box_p, box_v, position, velocity,
                                        out["status"], out["in_box"])
         # The training camera on the same ball (visible, outside the box).
         expected = sim.update(t, p, box_p, np.eye(3), 0.135, 0.135, 0.02)
         status = node.TRACKED if expected["tracking_valid"] else node.VISIBLE
         assert out["status"] == status and out["in_box"] == node.OUTSIDE
-        reference = build_steady_observation(frame, box_p, box_v, box_w, expected["position"],
+        reference = build_steady_observation(frame, box_p, box_v, expected["position"],
                                              expected["velocity"], status, 0)
-        assert obs.shape == (25,) and np.isfinite(obs).all() and np.abs(obs).max() <= 10
+        assert obs.shape == (22,) and np.isfinite(obs).all() and np.abs(obs).max() <= 10
         np.testing.assert_allclose(obs, reference, atol=1e-6)
-        assert obs[22] == (1.0 if status == node.TRACKED else 0.0) and obs[24] == 0.0
+        assert obs[19] == (1.0 if status == node.TRACKED else 0.0) and obs[21] == 0.0
         action = actor.predict(obs)
         assert action.shape == (3,) and np.isfinite(frame.target(action)).all()
         tracked += status == node.TRACKED
-        predicted += obs[23] == 1.0
+        predicted += obs[20] == 1.0
     assert tracked == len(times) - 2   # velocity valid from the 3rd sighting on
     assert predicted > 0                # while above the opening, a catch point is predicted
 
@@ -167,10 +167,10 @@ def test_hidden_and_in_box_inputs():
     out = output.update(lock, None, 0.1, 0.1)
     assert (out["status"], out["in_box"]) == (node.HIDDEN, node.INSIDE)
     assert out["position"] is None and out["velocity"] is None
-    obs = build_steady_observation(frame, box_p, box_v, box_w, None, None,
+    obs = build_steady_observation(frame, box_p, box_v, None, None,
                                    out["status"], out["in_box"])
-    np.testing.assert_allclose(obs[9:22], 0)
-    assert obs[22:25].tolist() == [0.0, 0.0, 1.0]
+    np.testing.assert_allclose(obs[6:19], 0)
+    assert obs[19:22].tolist() == [0.0, 0.0, 1.0]
     # After a hide the velocity fit restarts (as in training): VISIBLE first.
     lock.state, lock.in_box_balls = "LOCKED", []
     assert output.update(lock, measured([0.5, 0.0, 0.5]), 0.2, 0.2)["status"] == node.VISIBLE

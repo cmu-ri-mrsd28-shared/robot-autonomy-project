@@ -35,7 +35,8 @@ class CatchCore:
         if seed is not None:self.rng=np.random.default_rng(seed)
         s=self.sim;s.reset();d=s.data
         self.start_pos=d.site_xpos[s.site].copy();self.start_q=d.qpos[:7].copy()
-        self.workspace_center=d.site_xpos[s.grip_site].copy()
+        self.workspace_center=(self.start_pos.copy() if self.action_dim == 3
+                               else d.site_xpos[s.grip_site].copy())
         self.level=min(1.,.2+.8*self.steps_seen/(.5*self.total_steps)) if self.training else 1.
         self.height=s.nominal_opening[2]+(self.cfg.radius if self.tool=='paddle' else 0)
         self.rejected=0

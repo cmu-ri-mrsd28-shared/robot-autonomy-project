@@ -21,10 +21,9 @@ The earlier 300,000-step seven-output residual model and its original-box result
 ```sh
 python3 scripts/run_rollout.py                 # MuJoCo viewer, current model
 python3 scripts/run_rollout.py --no-view       # headless
-python3 scripts/run_rollout.py --model original  # earlier model and box
 ```
 
-On macOS, the MuJoCo viewer may require `mjpython scripts/run_rollout.py`. `scripts/train_limited_thin_50k.py` starts a new training run and refuses to overwrite an existing run.
+On macOS, the MuJoCo viewer may require `mjpython scripts/run_rollout.py`. `scripts/train_steady_motion_50k.py` starts a new 22-input training run and refuses to overwrite an existing run.
 
 ## Install and test
 
@@ -254,7 +253,7 @@ stream on this branch.
 
 ## Interface
 
-`LimitedPoseCatchCore` receives 25 values in this order: box opening position (3), linear velocity / 3 (3), angular velocity / 3 (3), ball position (3), ball velocity / 5 (3), predicted intercept position (3), predicted intercept velocity / 5 (3), time to intercept (1), and tracking-valid, prediction-valid and currently-in-box flags (3). The complete observation is clipped to [-10, 10]. Positions use the simulation world frame in meters; velocities use meters or radians per second before scaling. Invalid predictions are zeroed. See `PoseCatchCore.observation()` for the exact contract.
+The steady-motion model receives 22 values: box opening position and linear velocity; ball position and velocity; predicted intercept position, velocity and time; and tracking-valid, prediction-valid and in-box flags. Velocities are scaled and the full observation is clipped to [-10, 10].
 
 The model outputs three normalized values for the desired box-opening position relative to its fixed start. Restricted IK computes targets for joints 1, 4 and 6; joint 6 compensates for joint 4 to keep the box level. A simulation servo tracks those targets at 1 kHz. The decision interval is 20 ms. The Python hardware adapter and CPU policy node are prototypes; camera integration and validated physical safety controls remain incomplete.
 
@@ -268,7 +267,7 @@ The [hardware guide](docs/HARDWARE_ROS1.md) covers calibration, robot-state feed
 
 ![ROS nodes and topics on the robot](docs/images/ros_architecture.svg)
 
-The ball tracker publishes the ball in `panda_link0`; `model_node.py` turns it and the box state into the policy's 25 inputs (through `PolicyFrame`) and publishes a box-opening target. `adapter.py` clamps the target into the 0.2 m sphere above the floor, solves restricted IK and streams smoothed joint targets to FrankaPy's `franka-interface`. `robot_state.py` reads the robot through FrankaPy and publishes the measured joints and box state. `send_target.py` publishes manual test targets instead of the model. Nothing publishes the ball on ROS yet: `track_ball.py` does not.
+The ball tracker publishes the ball in `panda_link0`; `model_node.py` turns it and the box state into the policy's 22 inputs (through `PolicyFrame`) and publishes a box-opening target. `adapter.py` clamps the target into the 0.2 m sphere above the floor, solves restricted IK and streams smoothed joint targets to FrankaPy's `franka-interface`. `robot_state.py` reads the robot through FrankaPy and publishes the measured joints and box state. `send_target.py` publishes manual test targets instead of the model. Nothing publishes the ball on ROS yet: `track_ball.py` does not.
 
 | Topic | Type | Published by | Used by |
 |---|---|---|---|
@@ -294,4 +293,4 @@ docker run --rm --network none catchbox-ros-test
 
 ![ROS nodes and topics in the hardware-free test](docs/images/ros_testing.svg)
 
-The test runs the same nodes as on the robot, with mock stand-ins for the ball tracker and the robot. It first sends targets directly to the adapter (as `send_target` would), checks they reach the fake robot, then checks hold and return to center. Finally it starts `model_node` and `mock_inputs` and checks the full chain: fake ball, 25 model inputs, policy targets, adapter joint stream. The adapter runs with `--mock-robot`, which forces motion off and never connects to FrankaPy. `mock_robot.py` follows commanded joints instantly; it is not a dynamics simulation. See the [hardware guide](docs/HARDWARE_ROS1.md#hardware-free-ros-test-in-docker) for details.
+The test runs the same nodes as on the robot, with mock stand-ins for the ball tracker and the robot. It first sends targets directly to the adapter (as `send_target` would), checks they reach the fake robot, then checks hold and return to center. Finally it starts `model_node` and `mock_inputs` and checks the full chain: fake ball, 22 model inputs, policy targets, adapter joint stream. The adapter runs with `--mock-robot`, which forces motion off and never connects to FrankaPy. `mock_robot.py` follows commanded joints instantly; it is not a dynamics simulation. See the [hardware guide](docs/HARDWARE_ROS1.md#hardware-free-ros-test-in-docker) for details.

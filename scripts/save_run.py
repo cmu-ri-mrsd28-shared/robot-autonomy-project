@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 FILES = ('model.jsonl', 'adapter.jsonl', 'robot_state.jsonl')
 OPTIONAL_FILES = ('mock_directions.jsonl',)
 DEFAULT_CONFIG = Path('catchbox/hardware/configuration.yaml')
-DEFAULT_ACTOR = Path('artifacts/steady-motion-model/actor.npz')
+DEFAULT_ACTOR = Path('artifacts/steady-motion-22-model/actor.npz')
 LABEL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 
 

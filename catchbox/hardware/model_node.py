@@ -13,7 +13,7 @@ from catchbox.hardware.calibration import BASE_LINK, DEFAULT_CONFIG, WORKSPACE_R
 from catchbox.hardware.event_log import EventLog
 from catchbox.hardware.observation import build_steady_observation, interception
 from catchbox.hardware.throw_gate import ThrowGate
-from catchbox.hardware.policy import Actor, STEADY_MOTION_ACTOR
+from catchbox.hardware.policy import Actor, DEFAULT_ACTOR
 from catchbox.hardware.policy_frame import PolicyFrame
 
 MAX_AGE=.2
@@ -102,7 +102,7 @@ class ModelNode:
             if not self.throw_gate.active:return self._withhold('waiting_for_active_throw')
             if flag != 1:return self._withhold('hidden_ball_location_unknown')
         started=time.monotonic()
-        obs=build_steady_observation(self.frame,box[0],box[1],box[2],ball[0] if status else None,
+        obs=build_steady_observation(self.frame,box[0],box[1],ball[0] if status else None,
                                      ball[1] if status else None,status,flag)
         action=self.actor.predict(obs);target=self.frame.target(action)
         if not np.isfinite(target).all():raise ValueError('Model returned non-finite target')
@@ -129,8 +129,8 @@ def main():
     args=parser.parse_args(rospy.myargv()[1:])
     if not 0<args.rate<=100:raise ValueError('rate must be between 0 and 100 Hz')
     with open(args.config) as f:settings=yaml.safe_load(f)
-    rospy.init_node('catchbox_model');log=EventLog(args.log);node=ModelNode(settings,Actor(STEADY_MOTION_ACTOR),rospy,log,throw_gate=args.throw_gate);rate=rospy.Rate(args.rate)
-    rospy.loginfo('Loaded steady-motion actor: %s',STEADY_MOTION_ACTOR)
+    rospy.init_node('catchbox_model');log=EventLog(args.log);node=ModelNode(settings,Actor(),rospy,log,throw_gate=args.throw_gate);rate=rospy.Rate(args.rate)
+    rospy.loginfo('Loaded steady-motion actor: %s',DEFAULT_ACTOR)
     rospy.loginfo('Throw gate %s',"ENABLED" if args.throw_gate else "disabled (use --throw-gate to enable)");log.write('settings',throw_gate=args.throw_gate)
     try:
         while not rospy.is_shutdown():

@@ -8,8 +8,8 @@ conversion is one translation.
 import numpy as np
 
 # Observation slices holding absolute positions: box opening, ball, predicted contact point.
-POSITION_SLICES = (slice(0, 3), slice(9, 12), slice(15, 18))
-OBSERVATION_SIZE = 25
+POSITION_SLICES = (slice(0, 3), slice(6, 9), slice(12, 15))
+OBSERVATION_SIZE = 22
 
 
 class PolicyFrame:
@@ -23,13 +23,13 @@ class PolicyFrame:
         self.offset = np.asarray(cal['origin_xyz_m'], dtype=float) - self.sim_start
 
     def observation(self, robot_observation):
-        """Robot-frame 25-value observation -> what the policy saw in simulation."""
+        """Robot-frame 22-value observation -> what the policy saw in simulation."""
         obs = np.array(robot_observation, dtype=np.float32)
         if obs.shape != (OBSERVATION_SIZE,):
             raise ValueError(f'Expected {OBSERVATION_SIZE} observation values')
         for s in POSITION_SLICES[:2]:
             obs[s] -= self.offset
-        if obs[23] == 1:
+        if obs[20] == 1:
             obs[POSITION_SLICES[2]] -= self.offset
         return np.clip(obs, -10, 10)
 

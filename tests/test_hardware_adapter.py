@@ -115,10 +115,10 @@ def test_policy_frame_shifts_observations_and_targets():
     sim_center = np.array(SETTINGS['policy']['sim_workspace_center_m'])
     for a in ([1, 1, 1], [-1, 1, -1], [1, 0, 0]):              # clamped to the simulated workspace
         assert np.linalg.norm(frame.target(a) - frame.offset - sim_center) <= .2 + 1e-9
-    obs = np.arange(25, dtype=np.float32) / 10
-    obs[23]=1.0
+    obs = np.arange(22, dtype=np.float32) / 10
+    obs[20]=1.0
     robot_obs = obs.copy()
-    for s in (slice(0, 3), slice(9, 12), slice(15, 18)):
+    for s in (slice(0, 3), slice(6, 9), slice(12, 15)):
         robot_obs[s] += frame.offset
     np.testing.assert_allclose(frame.observation(robot_obs), obs, atol=1e-6)
 

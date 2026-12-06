@@ -42,16 +42,16 @@ def test_environment_reward_and_hidden_observation(monkeypatch):
     monkeypatch.setattr(module, 'ball_visible', lambda *args, **kwargs: False)
     core = module.SteadyMotionObservationCore(seed=72, drop_fraction=1)
     obs = core.reset(seed=72)
-    assert obs.shape == (25,)
-    assert np.all(obs[9:15] == 0) and np.all(obs[15:22] == 0)
-    assert tuple(obs[22:25]) == (0, 0, -1)
+    assert obs.shape == (22,)
+    assert np.all(obs[6:12] == 0) and np.all(obs[12:19] == 0)
+    assert tuple(obs[19:22]) == (0, 0, -1)
     obs, reward, term, trunc, info = core.step(np.zeros(3))
     terms = info['reward_terms']
     assert abs(reward-sum(terms.values())) < 1e-12
     assert -.020001 <= terms['distance'] <= 0
     assert terms['in_box'] in (0, .08) and 0 <= terms['steady'] <= .1
-    assert np.all(obs[9:15] == 0)
-    assert tuple(obs[22:25]) == (0, 0, -1)
+    assert np.all(obs[6:12] == 0)
+    assert tuple(obs[19:22]) == (0, 0, -1)
 
 
 def test_post_catch_continues(monkeypatch):

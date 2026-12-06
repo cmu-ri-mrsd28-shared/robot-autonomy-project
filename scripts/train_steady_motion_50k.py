@@ -1,5 +1,4 @@
 """One fresh 50k CrossQ run. Invoke explicitly; never resumes or overwrites."""
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -11,12 +10,11 @@ from stable_baselines3.common.logger import configure
 from catchbox.core import Throw
 from steady_motion_sensing import SteadyMotionObservationCore, steady_motion_gym_env
 
-OUT=Path('results/steady-motion-50k')
+OUT=Path('results/steady-motion-22-50k')
 BANKS=Path('data/steady-motion-evaluation')
-ORIGINAL=Path('artifacts/limited-thin-model/final_model.zip')
 
 def main():
-    for p in [ORIGINAL, BANKS/'movement-required.json', BANKS/'overhead-drops.json']:
+    for p in [BANKS/'movement-required.json', BANKS/'overhead-drops.json']:
         if not p.is_file(): raise FileNotFoundError(p)
     OUT.mkdir(parents=True,exist_ok=False)
     torch.set_num_threads(4); torch.set_num_interop_threads(1)
@@ -29,7 +27,7 @@ def main():
         camera='center-ray visibility; 2mm position noise; no latency; unknown=-1, outside=0, probable_inside=1',
         camera_calibrated=False,proposed_drop_fraction=.3,steady_speed_threshold_m_s=.05,
         reward='-0.02*r_dist + 0.08*r_in_box + 0.8*r_catch + 0.1*r_steady',
-        original_sha256=hashlib.sha256(ORIGINAL.read_bytes()).hexdigest(),
+        observation_size=22,controller='hardware command path',hardware_settings=env.core.hardware_settings,
         actor_parameters=sum(p.numel() for p in model.actor.parameters()),
         critic_parameters=sum(p.numel() for p in model.critic.parameters()))
     (OUT/'spec.json').write_text(json.dumps(spec,indent=2))
@@ -47,24 +45,24 @@ def main():
             return True
     model.learn(total_timesteps=50000,callback=Progress())
     model.save(OUT/'final_model'); model.save_replay_buffer(OUT/'replay.pkl')
-    for label, policy in [('original',CrossQ.load(str(ORIGINAL),device='cpu')),('steady-motion',model)]:
-        for bank_name in ('movement-required','overhead-drops'):
-            bank=json.loads((BANKS/(bank_name+'.json')).read_text())['throws']; rows=[]
-            for i,item in enumerate(bank):
-                core=SteadyMotionObservationCore(seed=20270523+i)
-                obs=core.reset(Throw(**item['throw']),item['meta'],seed=20270523+i)
-                path=0.; last=None; first_catch=False; escaped_seen=False; recovered=False
-                while True:
-                    obs,_,terminated,truncated,info=core.step(policy.predict(obs,deterministic=True)[0])
-                    escaped_seen = escaped_seen or core.metrics.escaped
-                    if escaped_seen and core.inside and core.metrics.since is not None:
-                        recovered = recovered or core.sim.data.time-core.metrics.since >= 1.-1e-9
-                    pos=core.sim.data.site_xpos[core.sim.site].copy()
-                    if first_catch and last is not None: path+=float(np.linalg.norm(pos-last))
-                    if core.success: first_catch=True; last=pos
-                    if terminated or truncated: break
-                rows.append(dict(result=info['result'],retained_2s=core.metrics.max_retention>=2.-1e-9,escaped_after_entry=escaped_seen,recovered_after_escape=recovered,post_catch_path_m=path if first_catch else None))
-            (OUT/(label+'-'+bank_name+'.json')).write_text(json.dumps(rows,indent=2))
-            print(label,bank_name,'1s',sum(r['result']['success'] for r in rows),'2s',sum(r['retained_2s'] for r in rows),flush=True)
-
+    policy=model
+    label='steady-motion'
+    for bank_name in ('movement-required','overhead-drops'):
+        bank=json.loads((BANKS/(bank_name+'.json')).read_text())['throws']; rows=[]
+        for i,item in enumerate(bank):
+            core=SteadyMotionObservationCore(seed=20270523+i)
+            obs=core.reset(Throw(**item['throw']),item['meta'],seed=20270523+i)
+            path=0.; last=None; first_catch=False; escaped_seen=False; recovered=False
+            while True:
+                obs,_,terminated,truncated,info=core.step(policy.predict(obs,deterministic=True)[0])
+                escaped_seen = escaped_seen or core.metrics.escaped
+                if escaped_seen and core.inside and core.metrics.since is not None:
+                    recovered = recovered or core.sim.data.time-core.metrics.since >= 1.-1e-9
+                pos=core.sim.data.site_xpos[core.sim.site].copy()
+                if first_catch and last is not None: path+=float(np.linalg.norm(pos-last))
+                if core.success: first_catch=True; last=pos
+                if terminated or truncated: break
+            rows.append(dict(result=info['result'],retained_2s=core.metrics.max_retention>=2.-1e-9,escaped_after_entry=escaped_seen,recovered_after_escape=recovered,post_catch_path_m=path if first_catch else None))
+        (OUT/(label+'-'+bank_name+'.json')).write_text(json.dumps(rows,indent=2))
+        print(label,bank_name,'1s',sum(r['result']['success'] for r in rows),'2s',sum(r['retained_2s'] for r in rows),flush=True)
 if __name__=='__main__': main()

@@ -80,14 +80,14 @@ def main():
             model_log=Path(tmp)/'model.jsonl'
             wait_for(lambda:model_log.exists() and '"inference"' in model_log.read_text(),10,'model inference log',processes)
             sample=next(json.loads(line) for line in model_log.read_text().splitlines() if json.loads(line).get('event')=='inference')
-            if len(sample['observation'])!=25 or len(sample['action'])!=3 or not all(math.isfinite(v) for v in sample['action']):raise RuntimeError('Invalid policy input or output')
+            if len(sample['observation'])!=22 or len(sample['action'])!=3 or not all(math.isfinite(v) for v in sample['action']):raise RuntimeError('Invalid policy input or output')
             wait_for(lambda:any(json.loads(line).get('event')=='input_wait' and json.loads(line).get('reason') in ('hidden_ball_location_unknown','waiting_for_active_throw') for line in model_log.read_text().splitlines()),10,'hidden unknown input hold',processes)
             if any(json.loads(line).get('event')=='inference' and json.loads(line).get('tracking_status')==0 and json.loads(line).get('in_box')==-1 for line in model_log.read_text().splitlines()):
                 raise RuntimeError('Unknown hidden ball must withhold model targets')
             print('PASS: hidden ball with unknown location withholds model targets',flush=True)
             f.flush()
-            if 'steady-motion-model/actor.npz' not in out.read_text():raise RuntimeError('Steady-motion actor was not loaded')
-            print('PASS: steady-motion actor loaded; fake ball -> 25 model inputs -> policy targets -> adapter joint stream',flush=True)
+            if 'steady-motion-22-model/actor.npz' not in out.read_text():raise RuntimeError('Steady-motion actor was not loaded')
+            print('PASS: steady-motion actor loaded; fake ball -> 22 model inputs -> policy targets -> adapter joint stream',flush=True)
             print('PASS: timing and action logs recorded; no robot connection was opened',flush=True)
             print('All ROS pipeline checks passed.',flush=True)
         except BaseException:

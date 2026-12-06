@@ -12,7 +12,7 @@ from catchbox.learning.trajectory import varied_throw
 
 
 class CameraEstimator:
-    """25-input convention: hidden XYZ/velocity are zero, flag -1/0/1.
+    """22-input convention: hidden XYZ/velocity are zero, flag -1/0/1.
 
     The last flag means unknown/outside/probably inside. It is an estimate, not
     proof: losing sight near the rim on a descending path can be misleading.
@@ -116,7 +116,7 @@ from catchbox.learning.limited_pose_environment import LimitedPoseCatchCore
 
 
 class SteadyMotionObservationCore(LimitedPoseCatchCore):
-    """Camera-based 25-input simulation with the steady-motion reward.
+    """Camera-based 22-input simulation with the steady-motion reward.
 
     Camera pose is a placeholder until the physical setup is calibrated.
     """
@@ -169,10 +169,10 @@ class SteadyMotionObservationCore(LimitedPoseCatchCore):
 
     def observation(self):
         camera = self.camera_frame(); self.tracking_valid = camera['tracking_valid']
-        box, box_v, box_w, _ = self.box_ball_state()
+        box, box_v, _, _ = self.box_ball_state()
         pred = self.prediction_now(False)
         p, v, t = (pred.position, pred.velocity, pred.time_to_contact) if pred.valid else (np.zeros(3), np.zeros(3), 0.)
-        values = np.r_[box, box_v/3, box_w/3, camera['position'], camera['velocity']/5,
+        values = np.r_[box, box_v/3, camera['position'], camera['velocity']/5,
                        p, v/5, np.clip(t, 0, 2), float(camera['tracking_valid']),
                        float(pred.valid), float(camera['in_box'])]
         return np.asarray(np.clip(values, -10, 10), dtype=np.float32)
@@ -196,7 +196,7 @@ class SteadyMotionObservationCore(LimitedPoseCatchCore):
         # Retention does not end the episode; bounces can be recovered.
         ball = self.sim.read()
         lost = bool(ball.position[2]<.04 or np.linalg.norm(ball.position-box)>2.5)
-        terminated = lost
+        terminated = bool(lost or self.command_fault)
         truncated = bool(self.sim.data.time >= self.cfg.duration-1e-8)
         self.done = terminated or truncated
         info['result'] = self.result()
@@ -209,7 +209,7 @@ def steady_motion_gym_env(seed=0, training=False, total_steps=50000, **kwargs):
     class Adapter(gym.Env):
         def __init__(self):
             self.core = SteadyMotionObservationCore(seed, training, total_steps, **kwargs)
-            self.observation_space = gym.spaces.Box(-10., 10., shape=(25,), dtype=np.float32)
+            self.observation_space = gym.spaces.Box(-10., 10., shape=(22,), dtype=np.float32)
             self.action_space = gym.spaces.Box(-1., 1., shape=(3,), dtype=np.float32)
         def reset(self, seed=None, options=None):
             super().reset(seed=seed)
