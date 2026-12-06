@@ -32,3 +32,21 @@ policy:
   # Action [-1, 1] -> offset from the start: x/y/z scale, and the allowed z offset range.
   action_scale_m: [0.23, 0.23, 0.13]
   action_z_range_m: [-0.13, 0.08]
+
+# Empty the box after a catch (catchbox/hardware/drop.py), run by the adapter.
+drop:
+  # false: never drop; the adapter then ignores /catchbox/ball_in_box.
+  enabled: true
+  # Seconds the camera must say "ball in box" without a break before dropping.
+  confirm_in_s: 0.5
+  # Seconds the camera must say "not in box" without a break before coming back.
+  confirm_out_s: 0.5
+  # How far to lower the box opening (with the box level) before tipping, meters.
+  lower_m: 0.10
+  # How far to tip the box, degrees (over 90 so the ball rolls out).
+  tilt_deg: 110
+  # Which way to tip: left (base +Y) or right (base -Y).
+  side: left
+  # Joint limits during the drop, rad/s and rad/s^2 (slower than catching).
+  max_joint_velocity: 0.5
+  max_joint_acceleration: 2.0

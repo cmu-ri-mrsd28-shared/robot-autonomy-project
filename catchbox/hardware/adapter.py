@@ -8,11 +8,17 @@ reachable point with joints 1 and 4 (joint 6 keeps the box level). Every
 streamed command is checked against the task space: a plan that would leave it
 is held, and a command that leaves it stops the node.
 
+After a catch it empties the box (catchbox/hardware/drop.py, the `drop` section of
+configuration.yaml): once /catchbox/ball_in_box has said "inside" for
+drop.confirm_in_s it lowers and tips the box, waits until the camera confirms the
+ball is out, and returns to home. Targets are ignored while it does this.
+
 Start with the robot at home (calibration --check1-home) and FrankaPy's control
 PC server running. Motion follows adapter.enable_motion in configuration.yaml;
 with it false the node plans and publishes what it would send, without moving.
 
 Subscribes /catchbox_command_adapter/opening_target (geometry_msgs/PointStamped in panda_link0).
+Subscribes /catchbox/ball_in_box (std_msgs/Int8) when drop.enabled is true.
 Publishes  /catchbox_command_adapter/joint_target  (sensor_msgs/JointState): every streamed command.
 """
 import argparse
@@ -22,7 +28,8 @@ from pathlib import Path
 import numpy as np
 
 from catchbox.hardware.calibration import BASE_LINK, DEFAULT_CONFIG, DEFAULT_MIN_Z, JOINT_NAMES, validate_config, vector
-from catchbox.hardware.idle import select_target
+from catchbox.hardware.drop import DropSequence, plan_drop
+from catchbox.hardware.idle import FRESHNESS_SECONDS, select_target
 from catchbox.hardware.ik import solve_restricted
 from catchbox.hardware.limiter import JointLimiter
 from catchbox.hardware.panda_kinematics import PandaKinematics
@@ -32,6 +39,8 @@ PLAN_HZ = 50
 REPLAN_M = .001          # replan when the requested opening moves this far
 HOME_TOLERANCE_RAD = .05  # IK holds joints 2, 3, 5, 7 at home, so start there
 STREAM_TOLERANCE_M = .005
+FLAG_MAX_AGE_S = .2       # an in-box flag older than this is treated as missing
+DROP_WAIT_WARN_S = 5.0    # warn when the ball is not confirmed out after this long
 
 
 class TaskSpace:
@@ -82,6 +91,18 @@ class Adapter:
         self.measured_q, self.measured_time = q.copy(), 0.0
         self.returning, self.planned, self.fault = False, None, None
         self.log, self.last_mode = None, None
+        self.flag, self.flag_time = None, -np.inf
+        self.normal_limits = (float(ad['max_joint_velocity']), float(ad['max_joint_acceleration']))
+        drop = settings.get('drop') or {}
+        self.drop = None
+        if drop.get('enabled', False):
+            path = plan_drop(self.kin, self.home, self.space, float(drop.get('lower_m', .10)),
+                             float(drop.get('tilt_deg', 110.)), drop.get('side', 'left'))
+            self.drop = DropSequence(path, float(drop.get('confirm_in_s', .5)), float(drop.get('confirm_out_s', .5)))
+            self.drop_limits = (float(drop.get('max_joint_velocity', .5)), float(drop.get('max_joint_acceleration', 2.)))
+            JointLimiter(q, *self.drop_limits)  # reject bad limits at startup
+            from std_msgs.msg import Int8
+            self.flag_sub = rospy.Subscriber('/catchbox/ball_in_box', Int8, self.on_flag, queue_size=1)
         self.debug = rospy.Publisher('~joint_target', JointState, queue_size=1)
         self.sub = rospy.Subscriber('~opening_target', PointStamped, self.on_target, queue_size=1)
         self.state_sub = rospy.Subscriber('/catchbox/robot_joints', JointState, self.on_state, queue_size=1)
@@ -94,6 +115,11 @@ class Adapter:
         except KeyError:return
         if not np.isfinite(q).all():return
         with self.lock:self.measured_q=q;self.measured_time=time.monotonic()
+
+    def on_flag(self, msg):
+        with self.lock:
+            self.flag = msg.data if msg.data in (-1, 0, 1) else None
+            self.flag_time = time.monotonic()
 
     def on_target(self, msg):
         p = np.array([msg.point.x, msg.point.y, msg.point.z])
@@ -134,6 +160,8 @@ class Adapter:
             measured_q, measured_time = self.measured_q.copy(), self.measured_time
         if self.motion and self.arm.is_skill_done(ignore_errors=False):
             return self.stop('FrankaPy dynamic skill ended; restart the adapter')
+        if self.drop is not None and self.drop_step(q_cmd, measured_time):
+            return
         mode, p, self.returning = select_target(self.space.origin, self.kin.position(measured_q), goal,
                                                 time.monotonic() - goal_time, time.monotonic() - measured_time, self.returning, input_fault)
         if mode != self.last_mode:
@@ -156,6 +184,37 @@ class Adapter:
             elif (self.goal is goal and self.goal_time == goal_time and not self.input_fault and
                   time.monotonic() - self.measured_time <= .2):
                 self.joint_goal, self.planned = q, p
+
+    def drop_step(self, q_cmd, measured_time):
+        """Run the empty-the-box sequence; True while it owns the arm."""
+        now = time.monotonic()
+        with self.lock:
+            flag, flag_time, v = self.flag, self.flag_time, self.limiter.v.copy()
+        fresh = flag if 0 <= now - flag_time <= FLAG_MAX_AGE_S else None
+        before = self.drop.phase
+        goal = self.drop.update(now, fresh, q_cmd, v)
+        if self.drop.phase != before:
+            with self.lock:
+                self.limiter.vmax, self.limiter.amax = self.drop_limits if self.drop.active else self.normal_limits
+            if self.log is not None:
+                self.log.write('drop', phase=self.drop.phase, previous=before, in_box=fresh)
+            self.rospy.logwarn(f'Drop: {before} -> {self.drop.phase}')
+        if goal is None:
+            return False
+        if self.drop.waiting_for(now) > DROP_WAIT_WARN_S:
+            self.rospy.logwarn_throttle(5, 'Drop: ball not confirmed out of the box; holding the tipped pose. '
+                                           'If the box is empty, press c in the camera preview.')
+        mode = f'drop_{self.drop.phase}'
+        if mode != self.last_mode:
+            if self.log is not None:
+                self.log.write('mode', mode=mode, feedback_age_ms=1000*(now-measured_time))
+            self.last_mode = mode
+        stale = not 0 <= now - measured_time <= FRESHNESS_SECONDS
+        with self.lock:
+            # Stale feedback holds, as in every other mode; the sequence resumes after.
+            self.joint_goal = q_cmd if stale else goal
+            self.planned, self.returning = None, False
+        return True
 
     def run(self):
         # Start the dynamic skill before the planner checks its status.

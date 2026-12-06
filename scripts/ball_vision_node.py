@@ -412,6 +412,11 @@ def main():
                         break
                     if key == ord("b"):
                         tracker.relearn()
+                    if key == ord("c"):
+                        # The box is empty (e.g. the ball left it unseen): clear the
+                        # count so /ball_in_box stops saying "inside" and a waiting
+                        # drop (catchbox/hardware/drop.py) can return.
+                        tracker.lock.clear_box(now)
         finally:
             # Leave the model with "no active ball" rather than a stale last state.
             try:
