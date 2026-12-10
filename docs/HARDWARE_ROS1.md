@@ -18,7 +18,7 @@ Everything runs in the lab's Docker container on the User PC, through FrankaPy. 
 
 ## Dropping the ball after a catch
 
-`catchbox/hardware/drop.py`, run by the adapter, empties the box after a catch. It only starts when `/catchbox/ball_in_box` has said "inside" (`1`), fresh, for `drop.confirm_in_s` (0.5 s) without a break. A brief "inside" from a ball bouncing off the rim does not start it, and neither does a missing or stale flag. The arm then:
+Automatic emptying is disabled by default in `configuration.yaml`. Start the adapter with `--enable-drop` to enable it for that run, or `--disable-drop` to override an enabled configuration. `catchbox/hardware/drop.py`, run by the adapter, empties the box after a catch when enabled. It only starts when `/catchbox/ball_in_box` has said "inside" (`1`), fresh, for `drop.confirm_in_s` (0.5 s) without a break. A brief "inside" from a ball bouncing off the rim does not start it, and neither does a missing or stale flag. The arm then:
 
 1. goes back to the catch pose (home);
 2. moves the box opening `drop.shift_left_m` sideways (positive: robot's left, +Y; set to −0.15, i.e. 15 cm to the robot's right), then lowers it by `drop.lower_m` (10 cm), keeping the box level throughout. Tipping left swings the wrist and box about 13 cm past the safety sphere's left edge, into the shelf there; moving right first keeps them within about 1 cm of it. The opening must stay inside the 0.2 m safety sphere: √(lower² + shift²) ≤ 0.2 m (here 0.18 m);
@@ -28,7 +28,7 @@ Everything runs in the lab's Docker container on the User PC, through FrankaPy. 
 
 The adapter ignores opening targets throughout and moves at `drop.max_joint_velocity` / `drop.max_joint_acceleration`. The path is planned with all seven joints when the adapter starts. Every waypoint and every straight joint-space segment between them is checked: the opening must stay in the task space and the hand must stay above `min_opening_z_m`. If the check fails, the adapter refuses to start. The box only tips sideways. Tipping it forward or back would need the shoulder to swing more than 1.5 rad from this home pose.
 
-If the camera never sees the ball leave, the arm stays tipped and the adapter warns every 5 s. If the box is empty, press `c` in the `ball_vision_node.py` preview to clear the in-box count. Set `drop.enabled: false` to turn the drop off. Run `model_node` with `--throw-gate` so the arm does not chase the dropped ball once it is back at home. This has only been tested offline. Test it with `adapter.enable_motion: false` and `mock_directions` first. Their one-second simulated in-box signal triggers a drop.
+If the camera never sees the ball leave, the arm stays tipped and the adapter warns every 5 s. If the box is empty, press `c` in the `ball_vision_node.py` preview to clear the in-box count. Use `--disable-drop` to turn the drop off for a run. Run `model_node` with `--throw-gate` so the arm does not chase the dropped ball once it is back at home. This has only been tested offline. Test it with `adapter.enable_motion: false` and `mock_directions` first. Their one-second simulated in-box signal triggers a drop.
 
 ### Drop only (camera tracking, no catching model)
 
@@ -79,6 +79,10 @@ git commit -m "Add right-left test logs"
 Use a different short label for each saved run. This copies records from the requested time window to `shared-runs/<label>/`, including mock phase markers when available, timestamps, record counts, the configuration file as it exists at save time, the Git commit and the actor checksum; it does not alter the live logs. If a node used a non-default configuration, supply `--config path/to/configuration.yaml`; if nodes used different files, capture each separately. The configuration snapshot is not proof of its contents at run time if edited before saving. Stop the nodes first when possible so queued records are flushed. Check the counts: an empty file means that node recorded nothing in the selected window. The nodes' computer clocks must agree for cross-machine comparisons.
 
 Only save runs worth sharing. You may remove a saved run from the current checkout later, but Git retains it in history; use a disposable branch if you don't want the recording in long-term history. The command never deletes existing logs.
+
+## Record the vision preview
+
+Run `python3 -B scripts/ball_vision_node.py --calibration calibration/camera_to_base.json --preview` and click **RECORD** in the preview, or press `v`. Click **STOP** or press `v` again to finish. The MP4 in `recordings/` contains the displayed tracking, trajectory and status overlays. A CSV beside it records each saved frame's capture time in seconds. Use `--record-dir` to change the directory. Recordings are ignored by Git. Encoding runs on a background thread; if its queue fills, frames are dropped and the count is printed when recording finishes. MP4 playback uses the requested camera frame rate, so use the CSV for actual frame timing.
 
 ## Mock pipeline
 

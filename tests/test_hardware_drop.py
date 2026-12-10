@@ -186,3 +186,17 @@ def test_drop_node_stops_if_the_arm_does_not_reach_a_waypoint():
     runner.step(0., 1)
     with pytest.raises(RuntimeError, match='waypoint 1'):
         runner.step(.6, 1)
+
+
+def test_adapter_drop_flags_and_default_configuration():
+    import yaml
+    from pathlib import Path
+    from catchbox.hardware.adapter import build_parser
+
+    config = yaml.safe_load((Path(__file__).parents[1] / 'catchbox/hardware/configuration.yaml').read_text())
+    assert config['drop']['enabled'] is False
+    assert build_parser().parse_args([]).drop_enabled is None
+    assert build_parser().parse_args(['--enable-drop']).drop_enabled is True
+    assert build_parser().parse_args(['--disable-drop']).drop_enabled is False
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(['--enable-drop', '--disable-drop'])

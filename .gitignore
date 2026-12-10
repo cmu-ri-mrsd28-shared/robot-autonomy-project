@@ -5,3 +5,6 @@ logs/
 # Local experiment outputs and old evaluation data.
 /results/
 /data/calibrated-home-evaluation/
+
+# Camera recordings can be large.
+/recordings/

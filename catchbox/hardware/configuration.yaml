@@ -32,8 +32,8 @@ policy:
 
 # Empty the box after a catch (catchbox/hardware/drop.py), run by the adapter.
 drop:
-  # false: never drop; the adapter then ignores /catchbox/ball_in_box.
-  enabled: true
+  # Automatic drop is off by default. Use the adapter --enable-drop flag to turn it on.
+  enabled: false
   # Seconds the camera must say "ball in box" without a break before dropping.
   confirm_in_s: 0.5
   # Seconds the camera must say "not in box" without a break before coming back.

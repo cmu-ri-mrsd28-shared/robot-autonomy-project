@@ -286,15 +286,26 @@ class Stream:
             proto, SensorDataMessageType.SHOULD_TERMINATE)))
 
 
-def main():
-    import rospy
-    import yaml
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
     parser.add_argument('--log', default='logs/adapter.jsonl')
     parser.add_argument('--mock-robot', action='store_true', help='Never connect to FrankaPy or enable motion; use simulated feedback')
-    args = parser.parse_args(rospy.myargv()[1:])
+    drop = parser.add_mutually_exclusive_group()
+    drop.add_argument('--enable-drop', dest='drop_enabled', action='store_const', const=True, default=None,
+                      help='Enable automatic box emptying for this run')
+    drop.add_argument('--disable-drop', dest='drop_enabled', action='store_const', const=False,
+                      help='Disable automatic box emptying for this run, overriding the config')
+    return parser
+
+
+def main():
+    import rospy
+    import yaml
+    args = build_parser().parse_args(rospy.myargv()[1:])
     settings = yaml.safe_load(args.config.read_text())
+    if args.drop_enabled is not None:
+        settings.setdefault('drop', {})['enabled'] = args.drop_enabled
     rospy.init_node(NODE)
     if args.mock_robot:
         # Override the file even if it was copied from a motion-enabled station.

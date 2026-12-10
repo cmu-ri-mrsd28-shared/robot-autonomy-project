@@ -325,6 +325,7 @@ def main():
     from calibrate_camera import load_calibration
     from check_camera import camera_session, print_stream_profiles
     from camera_controls import rgb_sensor_settings, color_frame_metadata
+    from vision_preview_recording import PreviewRecorder
 
     if args.preview:
         import yaml
@@ -348,6 +349,15 @@ def main():
         output = BallOutput(np, camera_to_base)
         if tracker.learning:
             rospy.loginfo("Learning the empty scene: keep the ball OUT of view...")
+        recorder = PreviewRecorder(cv2, args.record_dir, args.fps) if args.preview else None
+        record_click = []
+        if args.preview:
+            cv2.namedWindow(mb.WINDOW)
+            def on_mouse(event, x, y, flags, userdata):
+                x0, y0, x1, y1 = mb.record_rect(round(intrinsics.width * mb.SCALE), intrinsics.height)
+                if event == cv2.EVENT_LBUTTONDOWN and x0 <= x <= x1 and y0 <= y <= y1:
+                    record_click.append(True)
+            cv2.setMouseCallback(mb.WINDOW, on_mouse)
         previous_numbers, previous_status = (None, None), None
         rate_since=time.monotonic();rate_processed=0;rate_skipped=0
         try:
@@ -407,7 +417,18 @@ def main():
                                   mb.GREEN if out["status"] > 0 else mb.YELLOW,
                                   f"status {out['status']}", lines, mb.GREEN,
                                   box=tracker.lock.box, box_label=tracker.box_info,
-                                  button_text=None)
+                                  button_text=None, record_text="STOP" if recorder.active else "RECORD",
+                                  on_frame=lambda frame: recorder.add(frame, captured))
+                    if record_click or key == ord("v"):
+                        record_click.clear()
+                        if recorder.active:
+                            recorder.stop()
+                            rospy.loginfo("Stopping preview recording: %s", recorder.path)
+                        else:
+                            try:
+                                rospy.loginfo("Recording annotated preview: %s", recorder.start())
+                            except (OSError, RuntimeError) as exc:
+                                rospy.logerr("Could not start preview recording: %s", exc)
                     if key in (ord("q"), 27):
                         break
                     if key == ord("b"):
@@ -424,6 +445,7 @@ def main():
             except Exception:  # noqa: BLE001 - ROS may already be shutting down
                 pass
             if args.preview:
+                recorder.close()
                 cv2.destroyAllWindows()
     return 0
 

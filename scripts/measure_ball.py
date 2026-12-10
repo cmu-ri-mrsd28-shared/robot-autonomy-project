@@ -1489,7 +1489,7 @@ def flight_overlay(rs, np, intrinsics, fit, down, landing):
 
 
 def draw(cv2, np, image, ball, banner, banner_color, headline, lines, color, box=None,
-         box_label="BOX", button_text="CAPTURE 10", record_text=None, flight=None):
+         box_label="BOX", button_text="CAPTURE 10", record_text=None, flight=None, on_frame=None):
     """Show the video (enlarged) with a state banner and a readable panel underneath.
 
     flight: the predicted path from flight_overlay() (drawn in magenta, landing spot
@@ -1516,22 +1516,21 @@ def draw(cv2, np, image, ball, banner, banner_color, headline, lines, color, box
     cv2.rectangle(preview, (0, 0), (preview.shape[1], 52), (0, 0, 0), -1)
     cv2.putText(preview, banner, (14, 38), cv2.FONT_HERSHEY_SIMPLEX, 1.1, banner_color, 3,
                 cv2.LINE_AA)
-    panel = np.zeros((70 + 34 * len(lines), preview.shape[1], 3), dtype=np.uint8)
+    panel_lines = max(len(lines), 6) if on_frame is not None else len(lines)
+    panel = np.zeros((70 + 34 * panel_lines, preview.shape[1], 3), dtype=np.uint8)
     cv2.putText(panel, headline, (14, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.25, color, 3,
                 cv2.LINE_AA)
     for i, line in enumerate(lines):
         cv2.putText(panel, line, (14, 92 + 34 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.75,
                     WHITE, 2, cv2.LINE_AA)
     shown = np.vstack([preview, panel])
-    if button_text is None:   # no capture button (e.g. the ROS node's preview)
-        cv2.imshow(WINDOW, shown)
-        return cv2.waitKey(1) & 0xFF
-    x0, y0, x1, y1 = button_rect(shown.shape[1], image.shape[0])
-    busy = button_text != "CAPTURE 10"
-    cv2.rectangle(shown, (x0, y0), (x1, y1), (0, 140, 255) if busy else (90, 90, 90), -1)
-    cv2.rectangle(shown, (x0, y0), (x1, y1), WHITE, 2)
-    cv2.putText(shown, button_text, (x0 + 14, y1 - 16), cv2.FONT_HERSHEY_SIMPLEX, 0.85, WHITE, 2,
-                cv2.LINE_AA)
+    if button_text is not None:
+        x0, y0, x1, y1 = button_rect(shown.shape[1], image.shape[0])
+        busy = button_text != "CAPTURE 10"
+        cv2.rectangle(shown, (x0, y0), (x1, y1), (0, 140, 255) if busy else (90, 90, 90), -1)
+        cv2.rectangle(shown, (x0, y0), (x1, y1), WHITE, 2)
+        cv2.putText(shown, button_text, (x0 + 14, y1 - 16), cv2.FONT_HERSHEY_SIMPLEX, 0.85, WHITE, 2,
+                    cv2.LINE_AA)
     if record_text is not None:
         x0, y0, x1, y1 = record_rect(shown.shape[1], image.shape[0])
         recording = record_text != "RECORD"
@@ -1540,6 +1539,8 @@ def draw(cv2, np, image, ball, banner, banner_color, headline, lines, color, box
         cv2.circle(shown, (x0 + 24, (y0 + y1) // 2), 9, WHITE if recording else (0, 0, 230), -1)
         cv2.putText(shown, record_text, (x0 + 44, y1 - 16), cv2.FONT_HERSHEY_SIMPLEX, 0.85,
                     WHITE, 2, cv2.LINE_AA)
+    if on_frame is not None:
+        on_frame(shown)
     cv2.imshow(WINDOW, shown)
     return cv2.waitKey(1) & 0xFF
 
