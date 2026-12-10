@@ -101,13 +101,19 @@ def test_ros_pose_reads_the_advertised_state_type(live_tool, monkeypatch, topic,
 
 
 
-@pytest.mark.parametrize(("ball_color", "expected_x"), [("white", 40), ("orange", 110)])
-def test_calibration_detector_selects_ball_color(live_tool, ball_color, expected_x):
+@pytest.mark.parametrize(
+    ("ball_color", "brightness", "expected_x"),
+    [("white", 170, 40), ("orange", 170, 110), ("yellow", 110, 165)],
+)
+def test_calibration_detector_selects_ball_color(live_tool, ball_color, brightness, expected_x):
     cv2 = pytest.importorskip("cv2")
-    image = np.full((100, 160, 3), 45, dtype=np.uint8)
+    image = np.full((100, 200, 3), 45, dtype=np.uint8)
     cv2.circle(image, (40, 50), 10, (255, 255, 255), -1)
-    cv2.circle(image, (110, 50), 10, (0, 165, 255), -1)
-    detections = live_tool.find_still_ball(cv2, image, 170, ball_color)
+    cv2.circle(image, (110, 50), 10, (0, 110, 255), -1)
+    warm_yellow = cv2.cvtColor(np.array([[[21, 230, 130]]], dtype=np.uint8), cv2.COLOR_HSV2BGR)
+    yellow_bgr = tuple(map(int, warm_yellow[0, 0]))
+    cv2.circle(image, (165, 50), 10, yellow_bgr, -1)
+    detections = live_tool.find_still_ball(cv2, image, brightness, ball_color)
     assert [(ball.u, ball.v) for ball in detections] == [(expected_x, 50)]
 
 
@@ -120,7 +126,7 @@ def test_frame_timeout_skips_spot(live_tool, monkeypatch, first_ready, expected_
         return first_ready and len(requested) == 1, object()
 
     monkeypatch.setattr(live_tool, "locate", lambda *args: (np.array([0, 0, 1]), None, None))
-    args = SimpleNamespace(average_s=1.0, preview=False, brightness=170, ball_color="orange")
+    args = SimpleNamespace(average_s=1.0, preview=False, brightness=170, ball_color="orange", ball_radius_m=0.02)
     pipeline = SimpleNamespace(try_wait_for_frames=wait)
     point, note = live_tool.average_ball(None, None, pipeline, None, args)
     assert point is None
@@ -144,3 +150,22 @@ def test_flat_face_requires_a_nonzero_normal(live_tool, calibration_samples):
     camera, poses, *_ = calibration_samples(vary_axes=True)
     with pytest.raises(ValueError, match="normal must be nonzero"):
         live_tool.solve(camera, poses, flat_face=[0, 0, 0, .1])
+
+
+
+def test_ball_size_is_preserved_when_resuming(live_tool):
+    assert live_tool.recorded_ball_radius({}, None) == 0.02
+    assert live_tool.recorded_ball_radius({"ball_radius_m": 0.0254}, None) == 0.0254
+    with pytest.raises(ValueError, match="40 mm"):
+        live_tool.recorded_ball_radius({}, 0.0254)
+
+
+def test_larger_ball_center_uses_its_radius(live_tool):
+    intrinsics = SimpleNamespace(width=100, height=100, fx=600)
+    profile = SimpleNamespace(as_video_stream_profile=lambda: SimpleNamespace(intrinsics=intrinsics))
+    depth = SimpleNamespace(profile=profile, get_distance=lambda u, v: 1.0)
+    rs = SimpleNamespace(rs2_deproject_pixel_to_point=lambda *args: [0, 0, 1.0])
+    ball = live_tool.Detection(50, 50, 15)
+    point, error = live_tool.estimate_position(rs, np, depth, ball, ball_radius_m=0.0254)
+    assert error is None
+    np.testing.assert_allclose(point, [0, 0, 1.0254])

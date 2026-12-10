@@ -125,8 +125,8 @@ cleanup and can also be run by itself to inspect the raw streams.
 #### Collect poses in the lab
 
 Keep the RealSense fixed relative to the Panda base. Plug the camera into the
-machine running the calibration and use the RGB stream. Attach a 40 mm
-table-tennis ball rigidly to the end effector or catch box. Keep the ball in
+machine running the calibration and use the RGB stream. Attach the calibration ball
+rigidly to the end effector or catch box. Keep the ball in
 view at every pose.
 
 For automatic pose reads, source the lab's ROS 1 workspace in the same shell
@@ -142,9 +142,12 @@ python -B scripts/calibrate_camera_live.py --robot ros --ros-topic "$topic" \
   --preview --ball-color orange
 ```
 
-With a white ball, omit `--ball-color orange`. For manual pose entry, use
+For a yellow ball, use `--ball-color yellow`. Add `--ball-diameter-mm 50.8`
+for the 2-inch lab ball. For a 40 mm ball, omit the diameter flag.
+Use a new sample file when you change ball sizes. For white, omit the color flag.
+For manual pose entry, use
 `--robot manual` and paste all 16 numbers from the measured `O_T_EE` when
-prompted. If detection drops out with a dim ball, try `--brightness 140`.
+prompted. If the yellow ball is dim, try `--brightness 90`.
 If the camera-only check is stable at 15 fps, pass `--fps 15` to the
 calibrator as well.
 
@@ -157,7 +160,7 @@ as `--ball-offset X Y Z` in meters. For a ball taped against a measured flat
 face, use `--flat-face NX NY NZ D`. The first three values are the outward
 normal in the EE axes. `D` is the signed distance from the EE origin to the
 contact plane along that normal, including any tape gap. The solver adds the
-20 mm ball radius outward and fits the two remaining components. For a face at
+ball radius outward and fits the two remaining components. For a face at
 EE z = -0.10 m facing along negative EE z, the flag is
 `--flat-face 0 0 -1 0.10`.
 
