@@ -43,6 +43,12 @@ drop:
   confirm_out_s: 0.5
   # How far to lower the box opening (with the box level) before tipping, meters.
   lower_m: 0.10
+  # First move the box opening this far toward the robot's left (base +Y), then lower, meters;
+  # negative goes right. -0.15: move right first, so tipping left keeps the arm and box off the
+  # shelf on the robot's left (they then stay within ~1 cm of the sphere's left edge instead of
+  # 13 cm past it). With lower_m it must stay inside the 0.2 m safety sphere:
+  # sqrt(lower_m^2 + shift_left_m^2) <= 0.2 (here 0.18 m).
+  shift_left_m: -0.15
   # How far to tip the box, degrees (over 90 so the ball rolls out).
   tilt_deg: 110
   # Which way to tip: left (base +Y) or right (base -Y).

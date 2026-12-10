@@ -2,9 +2,11 @@
 
 The adapter runs this when the camera's /catchbox/ball_in_box flag has said
 "inside" (1) without a break for drop.confirm_in_s. The arm goes back to the
-catch pose (home), lowers the box opening by drop.lower_m with the box level,
-then tips the box drop.tilt_deg toward drop.side (left = base +Y, right = -Y)
-about its opening. It holds there until the flag has said "not inside" (0 or
+catch pose (home), first moves the box opening drop.shift_left_m toward the
+robot's left (base +Y; negative: right, which keeps the left-tipped arm off the shelf on
+its left), then lowers
+it by drop.lower_m, both with the box level, then tips the box drop.tilt_deg toward
+drop.side (left = base +Y, right = -Y) about its opening. It holds there until the flag has said "not inside" (0 or
 -1, fresh) for drop.confirm_out_s, then retraces the same path back to home.
 
 Tipping sideways keeps every joint move moderate; tipping forward or back needs
@@ -19,6 +21,7 @@ from scipy.optimize import least_squares
 from catchbox.hardware.panda_kinematics import tool_pose
 
 SIDES = {'left': (0., 1., 0.), 'right': (0., -1., 0.)}
+SHIFT_STEPS = 3           # waypoints while moving sideways (box level), when shift_left_m != 0
 LOWER_STEPS = 2           # waypoints while lowering (box level)
 TILT_STEPS = 4            # waypoints while tipping
 JOINT_MARGIN_RAD = .05    # stay this far inside the joint limits
@@ -39,8 +42,13 @@ def _angle_deg(r, goal):
     return float(np.degrees(np.arccos(np.clip((np.trace(r.T @ goal) - 1) / 2, -1, 1))))
 
 
-def plan_drop(kin, home, space, lower_m=.10, tilt_deg=110., side='left'):
-    """Joint waypoints home -> lowered (level) -> tipped; raises ValueError if unsafe.
+def plan_drop(kin, home, space, lower_m=.10, tilt_deg=110., side='left', shift_left_m=0.):
+    """Joint waypoints home -> shifted -> lowered (both level) -> tipped; raises ValueError if unsafe.
+
+    The arm first moves the opening shift_left_m in y (negative: toward the robot's
+    right), then lowers it by lower_m. The lowered point must lie inside the task
+    space (the safety sphere): sqrt(lower_m^2 + shift_left_m^2) <= radius, and so
+    must every point of the path.
 
     Every waypoint must put the opening within 3 mm and the box within 3 degrees of
     the wanted pose, inside the joint limits. Every straight joint-space segment
@@ -55,6 +63,11 @@ def plan_drop(kin, home, space, lower_m=.10, tilt_deg=110., side='left'):
     if not 45 <= tilt_deg <= 150:
         raise ValueError('drop.tilt_deg must be between 45 and 150 degrees')
     start = kin.position(home)
+    low = start + [0., shift_left_m, -lower_m]
+    if not space.contains(low):
+        raise ValueError(f'drop.lower_m {lower_m} with drop.shift_left_m {shift_left_m} puts the box opening '
+                         f'{np.linalg.norm(low - space.origin):.3f} m from the safety sphere center '
+                         f'(radius {space.radius} m) or below min_opening_z_m; use a smaller shift or lowering')
     rest = tool_pose(home)[:3, :3]
     lo, hi = kin.lower + JOINT_MARGIN_RAD, kin.upper - JOINT_MARGIN_RAD
     axis = np.cross([0., 0., 1.], SIDES[side])   # turning about it tips the box toward `side`
@@ -75,9 +88,13 @@ def plan_drop(kin, home, space, lower_m=.10, tilt_deg=110., side='left'):
         return q
 
     path, q = [home.copy()], home.copy()
-    low = start - [0., 0., lower_m]
+    side_point = start + [0., shift_left_m, 0.]
+    if shift_left_m:
+        for s in np.linspace(0, 1, SHIFT_STEPS + 1)[1:]:
+            q = solve(start + s * (side_point - start), rest, q)
+            path.append(q)
     for s in np.linspace(0, 1, LOWER_STEPS + 1)[1:]:
-        q = solve(start + s * (low - start), rest, q)
+        q = solve(side_point + s * (low - side_point), rest, q)
         path.append(q)
     for t in np.linspace(0, np.radians(tilt_deg), TILT_STEPS + 1)[1:]:
         q = solve(low, _rotation(axis, t) @ rest, q)

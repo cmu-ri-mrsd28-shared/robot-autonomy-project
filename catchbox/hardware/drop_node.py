@@ -23,7 +23,7 @@ import numpy as np
 
 from catchbox.hardware.adapter import TaskSpace
 from catchbox.hardware.calibration import DEFAULT_CONFIG, DEFAULT_MIN_Z, validate_config, vector
-from catchbox.hardware.drop import LOWER_STEPS, DropSequence, plan_drop
+from catchbox.hardware.drop import TILT_STEPS, DropSequence, plan_drop
 from catchbox.hardware.panda_kinematics import PandaKinematics
 
 HOME_TOLERANCE_RAD = .05
@@ -49,7 +49,7 @@ def load_plan(settings):
         raise ValueError('origin_xyz_m does not match home_joints_rad; rerun --set-origin')
     space = TaskSpace(origin, radius, cfg.get('min_opening_z_m', DEFAULT_MIN_Z))
     path = plan_drop(kin, home, space, float(drop.get('lower_m', .10)), float(drop.get('tilt_deg', 110.)),
-                     drop.get('side', 'left'))
+                     drop.get('side', 'left'), float(drop.get('shift_left_m', 0.)))
     return home, path, drop
 
 
@@ -88,7 +88,7 @@ def run_test(arm, path, speed, ask):
     order = list(range(1, len(path))) + list(range(len(path) - 2, -1, -1))
     q = path[0]
     for n, i in enumerate(order, 1):
-        part = 'back' if n >= len(path) else 'lower' if i <= LOWER_STEPS else 'tip'
+        part = 'back' if n >= len(path) else 'tip' if i >= len(path) - TILT_STEPS else 'shift left / lower'
         seconds = move_seconds(q, path[i], speed)
         ask(f'Move {n}/{len(order)}: waypoint {i} ({part}), {seconds:.1f} s. Enter to move, Ctrl-C to stop: ')
         arm.goto_joints(path[i].tolist(), duration=seconds, ignore_errors=False)

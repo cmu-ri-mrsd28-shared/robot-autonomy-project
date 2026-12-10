@@ -97,7 +97,8 @@ class Adapter:
         self.drop = None
         if drop.get('enabled', False):
             path = plan_drop(self.kin, self.home, self.space, float(drop.get('lower_m', .10)),
-                             float(drop.get('tilt_deg', 110.)), drop.get('side', 'left'))
+                             float(drop.get('tilt_deg', 110.)), drop.get('side', 'left'),
+                             float(drop.get('shift_left_m', 0.)))
             self.drop = DropSequence(path, float(drop.get('confirm_in_s', .5)), float(drop.get('confirm_out_s', .5)))
             self.drop_limits = (float(drop.get('max_joint_velocity', .5)), float(drop.get('max_joint_acceleration', 2.)))
             JointLimiter(q, *self.drop_limits)  # reject bad limits at startup

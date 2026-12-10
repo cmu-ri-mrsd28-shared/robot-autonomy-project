@@ -23,6 +23,25 @@ def test_drop_path_lowers_then_tips_the_box_about_its_opening(side, sign):
     assert all(SPACE.contains(KIN.position(q)) for q in path)
 
 
+def test_drop_path_shifts_left_first_then_lowers_and_stays_in_the_sphere():
+    path = plan_drop(KIN, HOME, SPACE, .10, 110., 'left', .15)
+    side = KIN.position(path[3])                                         # after the sideways move
+    assert np.linalg.norm(side - (np.array(ORIGIN) + [0, .15, 0])) < .003
+    low = np.array(ORIGIN) + [0, .15, -.10]
+    assert np.linalg.norm(KIN.position(path[-1]) - low) < .003        # tips at the shifted point
+    assert all(KIN.position(q)[1] >= ORIGIN[1] - .003 for q in path)   # never toward the right
+    assert all(SPACE.contains(KIN.position(q)) for q in path)
+    with pytest.raises(ValueError, match='safety sphere'):
+        plan_drop(KIN, HOME, SPACE, .10, 110., 'left', .18)           # sqrt(.1^2 + .18^2) > .2
+
+
+def test_drop_path_can_shift_right_first():
+    path = plan_drop(KIN, HOME, SPACE, .10, 110., 'left', -.15)
+    assert np.linalg.norm(KIN.position(path[3]) - (np.array(ORIGIN) + [0, -.15, 0])) < .003
+    assert np.linalg.norm(KIN.position(path[-1]) - (np.array(ORIGIN) + [0, -.15, -.10])) < .003
+    assert all(SPACE.contains(KIN.position(q)) for q in path)
+
+
 def test_drop_path_rejects_bad_settings():
     with pytest.raises(ValueError, match='side'):
         plan_drop(KIN, HOME, SPACE, .10, 110., 'forward')

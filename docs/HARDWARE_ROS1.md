@@ -21,7 +21,7 @@ Everything runs in the lab's Docker container on the User PC, through FrankaPy. 
 `catchbox/hardware/drop.py`, run by the adapter, empties the box after a catch. It only starts when `/catchbox/ball_in_box` has said "inside" (`1`), fresh, for `drop.confirm_in_s` (0.5 s) without a break. A brief "inside" from a ball bouncing off the rim does not start it, and neither does a missing or stale flag. The arm then:
 
 1. goes back to the catch pose (home);
-2. lowers the box opening by `drop.lower_m` (10 cm), keeping the box level;
+2. moves the box opening `drop.shift_left_m` sideways (positive: robot's left, +Y; set to −0.15, i.e. 15 cm to the robot's right), then lowers it by `drop.lower_m` (10 cm), keeping the box level throughout. Tipping left swings the wrist and box about 13 cm past the safety sphere's left edge, into the shelf there; moving right first keeps them within about 1 cm of it. The opening must stay inside the 0.2 m safety sphere: √(lower² + shift²) ≤ 0.2 m (here 0.18 m);
 3. tips the box `drop.tilt_deg` (110 degrees) toward `drop.side` (`left` = base +Y, `right` = -Y), turning it about its opening;
 4. holds there until the flag has said "not inside" (`0` or `-1`, fresh) for `drop.confirm_out_s` (0.5 s);
 5. retraces the same path back to home and resumes catching.
