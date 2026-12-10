@@ -40,11 +40,46 @@ class Predictor:
         return Prediction(t,p+v*t+.5*a*t*t,v+a*t,a,True)
 
 def launch_prediction(sim, throw, height):
-    """Predict using the actual simulator state at release, including contacts."""
-    sim.data.qpos[sim.ball_q:sim.ball_q+3] = throw.position
-    sim.data.qvel[sim.ball_v:sim.ball_v+3] = throw.velocity
-    mujoco.mj_forward(sim.model, sim.data)
-    return Predictor().predict(sim.read(), height)
+    """Simulate the unimpeded ball to its descending height crossing.
+
+    This launch-only filter uses the same MuJoCo ball and air physics as the
+    episode. It disables ball collisions temporarily, so an early robot or
+    floor contact cannot masquerade as free flight. The live simulation data
+    and collision flags are restored. This is not the camera/model predictor.
+    """
+    m = sim.model
+    d = mujoco.MjData(m)
+    d.qpos[:] = sim.data.qpos
+    d.qvel[:] = sim.data.qvel
+    d.qpos[sim.ball_q:sim.ball_q+3] = throw.position
+    d.qvel[sim.ball_v:sim.ball_v+3] = throw.velocity
+    ball = sim.ball_geom
+    contype, conaffinity = int(m.geom_contype[ball]), int(m.geom_conaffinity[ball])
+    try:
+        m.geom_contype[ball] = 0
+        m.geom_conaffinity[ball] = 0
+        mujoco.mj_forward(m, d)
+        previous = d.xpos[sim.ball_id].copy()
+        velocity_before = d.qvel[sim.ball_v:sim.ball_v+3].copy()
+        for _ in range(int(np.ceil(sim.cfg.duration / m.opt.timestep))):
+            mujoco.mj_step(m, d)
+            mujoco.mj_forward(m, d)
+            position = d.xpos[sim.ball_id].copy()
+            velocity = d.qvel[sim.ball_v:sim.ball_v+3].copy()
+            if previous[2] >= height > position[2] and velocity[2] < 0:
+                fraction = (previous[2] - height) / (previous[2] - position[2])
+                crossing = previous + fraction * (position - previous)
+                crossing_velocity = velocity_before + fraction * (velocity - velocity_before)
+                crossing_time = float(d.time - m.opt.timestep + fraction * m.opt.timestep)
+                return Prediction(crossing_time, crossing, crossing_velocity,
+                                  d.qacc[sim.ball_v:sim.ball_v+3].copy(), True)
+            previous, velocity_before = position, velocity
+        return Prediction(0., np.asarray(throw.position, dtype=float).copy(),
+                          np.asarray(throw.velocity, dtype=float).copy(),
+                          np.zeros(3), False)
+    finally:
+        m.geom_contype[ball] = contype
+        m.geom_conaffinity[ball] = conaffinity
 
 @dataclass
 class LaunchLimits:

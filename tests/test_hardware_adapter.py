@@ -43,8 +43,7 @@ SETTINGS = {'calibration': dict(tip_link='panda_hand_tcp', opening_offset_m=OFFS
                                 home_joints_rad=HOME, min_opening_z_m=.04),
             'adapter': dict(enable_motion=False, rate_hz=100, max_joint_velocity=1.0, max_joint_acceleration=4.0),
             'policy': dict(sim_start_opening_m=[0.5547317061010182, 0.0, 0.17904387158518817],
-                           sim_workspace_center_m=[0.45723170610101843, 0.0, 0.09904387158518815],
-                           sim_workspace_radius_m=0.2, action_scale_m=[.23, .23, .13], action_z_range_m=[-.13, .08])}
+                           action_scale_m=[.23, .23, .13], action_z_range_m=[-.13, .08])}
 
 
 class FakeArm:
@@ -112,9 +111,11 @@ def test_policy_frame_shifts_observations_and_targets():
     from catchbox.hardware.policy_frame import PolicyFrame
     frame = PolicyFrame(SETTINGS)
     np.testing.assert_allclose(frame.target([0, 0, 0]), ORIGIN)          # zero action = stay at home
-    sim_center = np.array(SETTINGS['policy']['sim_workspace_center_m'])
-    for a in ([1, 1, 1], [-1, 1, -1], [1, 0, 0]):              # clamped to the simulated workspace
-        assert np.linalg.norm(frame.target(a) - frame.offset - sim_center) <= .2 + 1e-9
+    # A single sphere around the starting box opening, in robot coordinates.
+    for a in ([1, 1, 1], [-1, 1, -1], [1, 0, 0], [-1, 0, 0]):
+        assert np.linalg.norm(frame.target(a) - ORIGIN) <= .2 + 1e-9
+    np.testing.assert_allclose(frame.target([1, 0, 0]), np.asarray(ORIGIN) + [.2, 0, 0])
+    np.testing.assert_allclose(frame.target([-1, 0, 0]), np.asarray(ORIGIN) + [-.2, 0, 0])
     obs = np.arange(22, dtype=np.float32) / 10
     obs[20]=1.0
     robot_obs = obs.copy()

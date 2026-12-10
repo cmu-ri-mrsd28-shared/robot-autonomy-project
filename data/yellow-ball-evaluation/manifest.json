@@ -1,0 +1,21 @@
+{
+  "seed": 20280523,
+  "origin_xyz_m": [
+    0.5547317061010182,
+    -7.69895084072217e-13,
+    0.17904387158518828
+  ],
+  "ball_diameter_m": 0.0508,
+  "ball_mass_kg": 0.01995806428,
+  "counts": {
+    "movement_required": 50,
+    "overhead_drops": 50
+  },
+  "rejections": {
+    "crossing_or_early_contact": 140,
+    "not_clear_miss": 40,
+    "ik_or_time": 58,
+    "crossing_outside_sphere": 7
+  },
+  "note": "Overhead drops are not guaranteed to bounce. Movement-required bank is conditioned on stationary miss and feasibility; not a general throw distribution."
+}

@@ -115,6 +115,30 @@ from catchbox.core import BallState
 from catchbox.learning.limited_pose_environment import LimitedPoseCatchCore
 
 
+class CatchReward:
+    """Impact and catch bonuses, plus time-scaled post-catch rewards."""
+    IMPACT_REFERENCE_M_S = 2.5
+
+    def __init__(self):
+        self.paid = False
+        self.impact_paid = False
+
+    def update(self, inside, retained, speed, impact_speed, dt):
+        terms = dict(catch=0., soft_impact=0., in_box=0., steadiness=0.)
+        if impact_speed is not None and not self.impact_paid:
+            self.impact_paid = True
+            terms['soft_impact'] = max(0., 1. - impact_speed / self.IMPACT_REFERENCE_M_S)
+        if not self.paid:
+            if inside and retained:
+                self.paid = True
+                terms['catch'] = 1.
+            return terms
+        if inside:
+            terms['in_box'] = .5 * dt
+            terms['steadiness'] = .5 * max(0., 1. - speed / .05) * dt
+        return terms
+
+
 class SteadyMotionObservationCore(LimitedPoseCatchCore):
     """Camera-based 22-input simulation with the steady-motion reward.
 
@@ -129,7 +153,7 @@ class SteadyMotionObservationCore(LimitedPoseCatchCore):
         super().__init__(seed, training, total_steps, record)
 
     def reset(self, throw=None, meta=None, seed=None):
-        self.camera.reset(); self.camera_cache = None
+        self.camera.reset(); self.camera_cache = None; self.catch_reward = CatchReward(); self.reward_escaped = False; self.base_impact_speed = None
         if seed is not None:
             self.rng = np.random.default_rng(seed)
             self.camera.rng = np.random.default_rng(int(seed)+9171)
@@ -175,30 +199,59 @@ class SteadyMotionObservationCore(LimitedPoseCatchCore):
         values = np.r_[box, box_v/3, camera['position'], camera['velocity']/5,
                        p, v/5, np.clip(t, 0, 2), float(camera['tracking_valid']),
                        float(pred.valid), float(camera['in_box'])]
+        # Use the same canonical simulation frame as the hardware adapter.
+        # Preserve zero placeholders for a hidden ball or invalid prediction.
+        offset = self.sim.nominal_opening - np.asarray(
+            self.hardware_settings['policy']['sim_start_opening_m'], dtype=float)
+        values[:3] -= offset
+        if camera['visible']:
+            values[6:9] -= offset
+        if pred.valid:
+            values[12:15] -= offset
         return np.asarray(np.clip(values, -10, 10), dtype=np.float32)
 
+    def _metrics(self):
+        # Inspect each 1 ms physics step so brief bottom impacts are not missed.
+        s = self.sim; d = s.data; m = s.model
+        if self.base_impact_speed is None:
+            bottom = m.geom('box_bottom').id
+            for contact in d.contact:
+                if {int(contact.geom1), int(contact.geom2)} != {s.ball_geom, bottom}:
+                    continue
+                rotation = d.site_xmat[s.site].reshape(3, 3)
+                point = rotation.T @ (contact.pos - d.site_xpos[s.site])
+                ball = rotation.T @ (s.read().position - d.site_xpos[s.site])
+                # Restrict the collision to the inner upper face, not the rim,
+                # side, underside, or protruding portion of the bottom geom.
+                if (abs(point[0]) <= self.cfg.box_width / 2 and
+                    abs(point[1]) <= self.cfg.box_depth / 2 and
+                    abs(point[2] + self.cfg.box_height) <= .003 and
+                    ball[2] > point[2]):
+                    jacp = np.zeros((3, m.nv)); jacr = np.zeros((3, m.nv))
+                    mujoco.mj_jac(m, d, jacp, jacr, contact.pos, m.geom_bodyid[bottom])
+                    self.base_impact_speed = float(np.linalg.norm(s.read().velocity - jacp @ d.qvel))
+                    break
+        super()._metrics()
+        if self.metrics.entered and self.metrics.currently_outside:
+            self.reward_escaped = True
+
     def step(self, action):
-        """Apply the agreed bounded reward, continuing after first catch."""
-        old_caught = self.success
+        """Apply the steady-and-soft reward."""
         obs, old_reward, _, _, info = super().step(action)
         box, linear, _, _ = self.box_ball_state()
         inside = bool(self.inside)
-        distance = float(np.linalg.norm(self.sim.read().position-box))
-        r_dist = (1.0-float(inside))*min(distance/.20, 1.0)**2
-        r_catch = float(self.success and not old_caught)
-        # 5 cm/s is a provisional physical threshold, not a calibrated limit.
-        r_steady = float(inside)*max(0., 1.-float(np.linalg.norm(linear))/.05)
-        terms = dict(distance=-.02*r_dist, in_box=.08*float(inside),
-                     catch=.8*r_catch, steady=.1*r_steady)
-        reward = sum(terms.values())
-        self.return_sum += reward-old_reward
-        self.reward_terms = terms; info['reward_terms'] = terms
-        # Retention does not end the episode; bounces can be recovered.
         ball = self.sim.read()
         lost = bool(ball.position[2]<.04 or np.linalg.norm(ball.position-box)>2.5)
         terminated = bool(lost or self.command_fault)
         truncated = bool(self.sim.data.time >= self.cfg.duration-1e-8)
         self.done = terminated or truncated
+        terms = self.catch_reward.update(inside, self.success, float(np.linalg.norm(linear)),
+                                         self.base_impact_speed, self.dt)
+        reward = sum(terms.values())
+        self.return_sum += reward-old_reward
+        self.reward_terms = terms; info['reward_terms'] = terms
+        info['reward_success'] = self.catch_reward.paid
+        info['reward_escaped'] = self.reward_escaped
         info['result'] = self.result()
         return obs, float(reward), terminated, truncated, info
 

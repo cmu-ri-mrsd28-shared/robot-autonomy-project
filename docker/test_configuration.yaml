@@ -12,7 +12,5 @@ adapter:
   max_joint_acceleration: 4.0
 policy:
   sim_start_opening_m: [0.5547317061010182, 0.0, 0.17904387158518817]
-  sim_workspace_center_m: [0.45723170610101843, 0.0, 0.09904387158518815]
-  sim_workspace_radius_m: 0.2
   action_scale_m: [0.23, 0.23, 0.13]
   action_z_range_m: [-0.13, 0.08]

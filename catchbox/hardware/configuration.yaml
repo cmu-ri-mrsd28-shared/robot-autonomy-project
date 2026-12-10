@@ -26,9 +26,6 @@ adapter:
 policy:
   # Box opening at the start of every simulated episode, panda_link0 axes, meters.
   sim_start_opening_m: [0.5547317061010182, 0.0, 0.17904387158518817]
-  # Simulated workspace sphere the policy's targets were clamped to.
-  sim_workspace_center_m: [0.45723170610101843, 0.0, 0.09904387158518815]
-  sim_workspace_radius_m: 0.2
   # Action [-1, 1] -> offset from the start: x/y/z scale, and the allowed z offset range.
   action_scale_m: [0.23, 0.23, 0.13]
   action_z_range_m: [-0.13, 0.08]

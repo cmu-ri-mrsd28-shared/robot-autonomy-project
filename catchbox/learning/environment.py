@@ -63,7 +63,7 @@ class CatchCore:
         d.qpos[s.ball_q:s.ball_q+3]=throw.position;d.qvel[s.ball_v:s.ball_v+3]=throw.velocity
         if self.tool=='gripper':d.qpos[7:9]=[.04,-.04]
         mujoco.mj_forward(s.model,d)
-        pred=self.predictor.predict(s.read(),self.height)
+        pred=launch_prediction(s,throw,self.height)
         if not pred.valid:raise ValueError('Launch has no descending intercept')
         if not in_workspace(pred.position,self.workspace_center,self.workspace_radius):raise ValueError(f'Predicted landing point is outside the {self.workspace_radius:g} m workspace radius')
         self.flight=pred.time_to_contact;self.target=pred.position.copy()

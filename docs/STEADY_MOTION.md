@@ -11,8 +11,10 @@ python3 scripts/run_rollout.py
 python3 scripts/run_rollout.py --no-view
 ```
 
-The checkpoint at `artifacts/steady-motion-22-model/final_model.zip` was trained with the previous simulation controller. Its historical scores are not evidence of performance under the aligned controller; evaluate again before comparing. It is the no-distance-reward model; the training script still uses the original steady-motion reward until the next reward experiment is implemented.
+The active checkpoint at `artifacts/steady-motion-22-model/final_model.zip` was trained with the previous simulation controller. Its historical scores are not evidence of performance under the aligned controller; evaluate again before comparing. It is the earlier no-distance-reward model; the training script now uses the post-catch reward below.
 
 The hardware model node now uses this 22-input actor and the same observation ordering as simulation. The NumPy actor export was checked against the saved checkpoint. This change has not been tested on the physical robot.
 
-`scripts/train_steady_motion_50k.py` starts a fresh 22-input training run when explicitly launched and refuses to overwrite its output. It uses the movement-required and overhead-drop held-out banks. No training starts on import.
+Despite its filename, `scripts/train_steady_motion_50k.py` currently starts a fresh 100,000-step steady-and-soft run. It refuses to overwrite existing results. The reward gives up to 1 for the first inside-bottom impact, based on relative impact speed, and 1 after one continuous second inside. After catch confirmation, it pays up to 0.5 per second for the ball staying inside and up to 0.5 per second for a still box. The training reward uses simulation state, while the policy receives camera-estimated ball state.
+
+The separate yellow-ball reward study and its 50k reference model are documented in [Reward experiments](REWARD_EXPERIMENTS.md). Its checkpoint and CPU actor export are stored in `artifacts/steady-motion-reference/`. They are not the active hardware model. The reference was trained using the experiment workspace snapshot, including the 50.8 mm, 19.96 g ball. The current project training script uses a different reward and ball model, so it does not reproduce the reference run.

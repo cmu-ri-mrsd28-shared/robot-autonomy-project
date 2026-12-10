@@ -7,6 +7,8 @@ conversion is one translation.
 """
 import numpy as np
 
+from .calibration import WORKSPACE_RADIUS_M
+
 # Observation slices holding absolute positions: box opening, ball, predicted contact point.
 POSITION_SLICES = (slice(0, 3), slice(6, 9), slice(12, 15))
 OBSERVATION_SIZE = 22
@@ -16,8 +18,6 @@ class PolicyFrame:
     def __init__(self, settings):
         cal, pol = settings['calibration'], settings['policy']
         self.sim_start = np.asarray(pol['sim_start_opening_m'], dtype=float)
-        self.sim_center = np.asarray(pol['sim_workspace_center_m'], dtype=float)
-        self.sim_radius = float(pol['sim_workspace_radius_m'])
         self.scale = np.asarray(pol['action_scale_m'], dtype=float)
         self.z_low, self.z_high = map(float, pol['action_z_range_m'])
         self.offset = np.asarray(cal['origin_xyz_m'], dtype=float) - self.sim_start
@@ -36,8 +36,8 @@ class PolicyFrame:
     def target(self, action):
         """Policy action (3 values in [-1, 1]) -> box-opening target in the robot frame.
 
-        Reproduces LimitedPoseCatchCore.step: scale around the start, clip each
-        axis, clamp to the simulated workspace sphere, then shift to the robot.
+        Scale around the opening start, clamp to its 20 cm sphere, then shift
+        to the calibrated robot opening center.
         """
         a = np.clip(np.asarray(action, dtype=float), -1, 1)
         if a.shape != (3,):
@@ -45,8 +45,8 @@ class PolicyFrame:
         t = self.sim_start + self.scale * a
         t[:2] = np.clip(t[:2], self.sim_start[:2] - self.scale[:2], self.sim_start[:2] + self.scale[:2])
         t[2] = np.clip(t[2], self.sim_start[2] + self.z_low, self.sim_start[2] + self.z_high)
-        delta = t - self.sim_center
+        delta = t - self.sim_start
         distance = np.linalg.norm(delta)
-        if distance > self.sim_radius:
-            t = self.sim_center + delta * self.sim_radius / distance
+        if distance > WORKSPACE_RADIUS_M:
+            t = self.sim_start + delta * WORKSPACE_RADIUS_M / distance
         return t + self.offset

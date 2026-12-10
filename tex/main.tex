@@ -1,0 +1,152 @@
+% IROS-style course report. Upload this file as main.tex to Overleaf.
+% Course limit: 2--3 pages including figures and references. Check final layout.
+\documentclass[letterpaper,10pt,conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+
+\title{\textit{Catch it!} Actor--Critic Manipulator Control for Ball Interception}
+\author{\IEEEauthorblockN{Tyler Coy, Ashutosh Kumar, Patrick Basquel}
+\IEEEauthorblockA{Carnegie Mellon University, Pittsburgh, PA, USA\\
+\{tcoy, ashutosk, pbasquel\}@andrew.cmu.edu}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Catching a ball requires a manipulator to estimate its trajectory and move a receiver before impact. We investigate an actor--critic policy trained in MuJoCo to control a Franka Panda holding a catch box. The policy uses ball and box state, a predicted intercept, and tracking flags to command box-opening positions. A RealSense RGB-D pipeline provides ball state on hardware, and an inverse-kinematics adapter converts policy outputs into joint commands. We evaluate catching and post-catch motion in simulation and demonstrate the integrated system on hardware. [Add the final quantitative result after evaluation.]
+\end{abstract}
+
+\section{Introduction}
+Robotic catching combines short reaction times, uncertain visual measurements, and the need to retain a moving object after impact. An effective receiver must move toward the ball while respecting the manipulator's workspace and actuation limits. We study whether a compact reinforcement-learning (RL) policy can generate useful interception commands for a fixed-base arm equipped with a 3D-printed catch box.
+
+Our system combines simulated actor--critic training, RGB-D ball tracking, and a position-control adapter for a Franka Panda. We investigate the influence of reward components, training duration, and learning algorithm on catch success and post-catch motion. The policy and control pipeline were also exercised on the physical robot.
+
+This project builds on the course treatment of Markov decision processes and value-function learning. The robot selects an action from its estimated state, receives a reward, and observes the resulting transition. We extend these ideas to continuous manipulator control using neural networks. An actor proposes box-position commands, while critics estimate their expected future return. Because the ball may be occluded and its state is estimated from camera measurements, the policy operates with partial observations.
+
+\section{Related Work}
+Zhang \emph{et al.}~\cite{catchit} use RL to coordinate a mobile manipulator and dexterous hand for catching, first learning tracking and then catching. Our setup instead uses a fixed-base manipulator and a passive box, with a restricted position controller. Building on the course treatment of value functions and policy search, we train with CrossQ~\cite{crossq} and plan comparisons with soft actor--critic (SAC)~\cite{sac} and proximal policy optimization (PPO)~\cite{ppo}. This comparison contrasts related off-policy actor--critic methods with PPO, the policy-search method discussed in class.
+
+\section{Problem Formulation}
+The robot must move the box beneath a ball and retain it. The policy observes the position and velocity of the box opening and the ball. It also receives the predicted position, velocity, and time at interception, along with flags indicating whether tracking and prediction are valid and whether the ball is believed to be in the box. The policy outputs a desired position offset from the starting box opening.
+
+The opening target is constrained to a sphere of radius $0.20\,\mathrm{m}$ around its starting position. A simulated catch is counted when the whole ball remains inside the box for one continuous second. The policy acts every $20\,\mathrm{ms}$ in simulation. Episodes last at most $3.5\,\mathrm{s}$ and may end earlier on a miss or controller fault.
+
+\section{Method}
+\subsection{System Overview}
+The system combines a vision node, policy node, and motion adapter. Vision estimates the ball state. The robot joint measurements provide the box-opening state through forward kinematics. The policy produces an opening target, which the adapter maps to joint commands. Figure~\ref{fig:system} is a placeholder for the system diagram.
+\begin{figure}[t]
+    \centering
+    % Upload a final system diagram and replace this placeholder.
+    \fbox{\parbox[c][0.9in][c]{0.9\linewidth}{\centering [System overview figure]}}
+    \caption{Ball tracking, policy inference, and manipulator control.}
+    \label{fig:system}
+\end{figure}
+
+\subsection{Ball State and Intercept Estimation}
+An Intel RealSense RGB-D camera observes the ball. The vision pipeline detects and tracks the colored ball, estimates its 3D position, and transforms it to the robot base frame using camera-to-robot calibration. A short history of position measurements provides a velocity estimate. The intercept estimate predicts where the trajectory crosses the box-opening height, together with velocity and time at that crossing. Tracking and in-box flags describe whether the ball is visible and where it is believed to be. A ball that disappears near the opening may be marked as probably inside, but this does not confirm a catch.
+
+In simulation, a visibility-based camera model supplies noisy ball observations and can mark the ball hidden. It does not reproduce all image-processing errors or camera latency, so its estimates are more optimistic than those on hardware.
+
+\subsection{Policy Learning}
+CrossQ combines policy search with value-function learning. The actor chooses where to move the box, and two critics estimate the expected return of its actions. Table~\ref{tab:network} lists the network and training settings.
+\begin{table}[t]
+ \centering
+ \caption{CrossQ network and training settings.}
+ \label{tab:network}
+ \begin{tabular}{ll}
+  \toprule
+  Setting & Value \\
+  \midrule
+  Policy inputs / outputs & 22 / 3 \\
+  Actor hidden layers & $128 \times 128$ \\
+  Critic hidden layers & $256 \times 256$ each \\
+  Trainable parameters & 20,786 actor, 147,558 critics \\
+  Optimizer / learning rate & Adam / $10^{-3}$ \\
+  Batch size / discount & 256 / 0.99 \\
+  Gradient updates per step & 1 \\
+  \bottomrule
+ \end{tabular}
+\end{table}
+
+The earlier steady-motion experiments used the reward
+\begin{equation}
+ r_t=-0.02r_{\mathrm{dist}}+0.08r_{\mathrm{in}}+0.8r_{\mathrm{catch}}+0.1r_{\mathrm{steady}}.
+ \label{eq:reward}
+\end{equation}
+The distance term penalizes the squared ball--opening distance while the ball is outside. The distance is normalized by $0.20\,\mathrm{m}$ and clipped before squaring. The in-box term rewards the ball being inside, and the catch term is paid once after the ball remains inside for one second. The steadiness term rewards a low box speed while the ball is inside: $r_{\mathrm{steady}}=r_{\mathrm{in}}\max(0,1-\|v_{\mathrm{box}}\|/0.05)$. Both the in-box and steadiness terms are paid at every decision step, including before the catch is confirmed. [Identify any results that use a different reward.]
+
+\subsection{Manipulator Control}
+The adapter maps the actor output to a box-opening position in the robot base frame. Restricted nonlinear least-squares inverse kinematics moves joints 1 and 4, while joint 6 counter-rotates joint 4 to approximately maintain box orientation. Joint commands are smoothed with velocity and acceleration limits and streamed through FrankaPy. The workspace limit applies to the calculated box-opening position. It does not account for the full volume of the arm or box, so collision clearance must be checked separately.
+
+\section{Experiments}
+\subsection{Experimental Setup}
+The MuJoCo setup uses a 3D-printed-box model. Earlier experiments used a $40\,\mathrm{mm}$ ball. The reward experiments use the measured diameter and mass of the yellow ball: $50.8\,\mathrm{mm}$ and $19.96\,\mathrm{g}$. Training mixes incoming trajectories and overhead drops, with varied release positions and velocities. Separate movement-required and overhead evaluation sets each contain 50 throws. The movement-required set is conditioned on a stationary box missing, and is therefore not a representative sample of all possible throws. We report the number of catches and how far the box opening moves after each confirmed catch. Post-catch movement is averaged over successful trials only.
+
+The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSense camera. The yellow foam ball may deform differently from the rigid sphere used in simulation. The calibrated physical home pose also differs from the current simulation home.
+
+\subsection{Results}
+\textbf{Overall performance:} Table~\ref{tab:results} is reserved for the selected model evaluated over three independently trained seeds. Use a final test set separate from the set used to choose the checkpoint.
+\begin{table}[t]
+ \centering
+ \caption{Planned final evaluation: mean $\pm$ standard deviation across three training seeds.}
+ \label{tab:results}
+ \begin{tabular}{lcc}
+  \toprule
+  Throw set & Success (\%) & Post-catch path (cm) \\
+  \midrule
+  Movement-required & [TBD] & [TBD] \\
+  Overhead & [TBD] & [TBD] \\
+  \bottomrule
+ \end{tabular}
+\end{table}
+
+\textbf{Reward components:} Table~\ref{tab:rewards} compares six reward shapes trained from scratch using one seed each. The full reward pays one point for a confirmed catch, five per second for the ball being inside, and up to one per second for a still box. It also retains the distance penalty from Eq.~\eqref{eq:reward}. The in-box and steadiness terms begin when the ball enters the box, before a catch is confirmed.
+
+\begin{table}[t]
+ \centering
+ \caption{Reward experiments with the yellow-ball model. M and O are movement-required and overhead catches out of 50. Path is mean post-catch movement in cm at 100k, averaged over successful catches. Each row uses one training seed.}
+ \label{tab:rewards}
+ \setlength{\tabcolsep}{2pt}
+ \scriptsize
+ \begin{tabular}{lrrrrrr}
+  \toprule
+  & \multicolumn{2}{c}{M catches} & \multicolumn{2}{c}{O catches} & \multicolumn{2}{c}{Path at 100k} \\
+  Reward & 50k & 100k & 50k & 100k & M & O \\
+  \midrule
+  Catch only & 0 & 0 & 42 & 41 & --- & 11.3 \\
+  + Distance & 0 & 0 & 42 & 42 & --- & 21.7 \\
+  + In-box & 19 & 24 & 44 & 44 & 11.2 & 15.9 \\
+  + Steady & 0 & 1 & 42 & 42 & 7.2 & 5.7 \\
+  + In-box + steady & 24 & 26 & 42 & 42 & 9.3 & 10.4 \\
+  Full reward & 30 & 21 & 42 & 42 & 13.2 & 14.0 \\
+  \bottomrule
+ \end{tabular}
+\end{table}
+
+The variants with an in-box reward caught more movement-required throws in this seed. The full-reward model performed best at 50k, while its 100k checkpoint caught fewer throws. The single successful movement-required catch for catch + steady makes its movement average particularly uncertain.
+
+\textbf{Training duration:} Evaluate checkpoints from a single 500k-step run at 50k, 100k, 200k, 300k, 400k, and 500k using the same checkpoint-evaluation throws. [Insert checkpoint table.] These checkpoints share one training seed and are not independent training runs.
+
+\textbf{Learning algorithm:} Compare CrossQ, SAC, and PPO with three seeds per method and the same environment-step budget and evaluation protocol. [Insert success-versus-training-steps figure and final results.] This comparison is planned.
+
+In preliminary physical trials, the team recorded four catches across approximately 50 throws. These informal observations demonstrate operation of the integrated system but are not a controlled hardware success-rate benchmark. [Replace with a documented hardware protocol and counts if available.]
+
+\subsection{Discussion and Limitations}
+Performance depends on the simulation home pose, controller, and throw set. Earlier experiments changed several of these at the same time. Camera occlusion, motion blur, estimation delay, ball size, and contact dynamics can also create differences between simulation and hardware. Results from a single training seed do not establish reliability across runs. The software workspace limit constrains a calculated opening point and is not a complete collision-safety guarantee.
+
+\section{Conclusion}
+We developed and deployed a vision-based RL catching pipeline for a Franka Panda with a passive catch box. [Add the final measured outcome and the most important experimental finding.] Future work should improve visual tracking and validate the simulation-to-hardware correspondence of the robot pose and box attachment.
+
+\section*{Team Contributions}
+% Replace these placeholders with the team's actual contributions.
+\textbf{Tyler Coy:} [Contribution.] \textbf{Ashutosh Kumar:} [Contribution.] \textbf{Patrick Basquel:} [Contribution.]
+
+\begin{thebibliography}{1}
+\bibitem{catchit} Y. Zhang, T. Liang, Z. Chen, Y. Ze, and H. Xu, ``Catch It! Learning to catch in flight with mobile dexterous hands,'' arXiv:2409.10319, 2024.
+\bibitem{crossq} A. Bhatt \emph{et al.}, ``CrossQ: Batch normalization in deep reinforcement learning for greater sample efficiency and simplicity,'' in \emph{ICLR}, 2024.
+\bibitem{sac} T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine, ``Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor,'' in \emph{ICML}, 2018, pp. 1861--1870.
+\bibitem{ppo} J. Schulman \emph{et al.}, ``Proximal policy optimization algorithms,'' arXiv:1707.06347, 2017.
+\end{thebibliography}
+\end{document}

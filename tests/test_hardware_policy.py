@@ -5,7 +5,7 @@ from catchbox.hardware.policy_frame import PolicyFrame
 from catchbox.hardware.observation import build_steady_observation,interception
 from catchbox.hardware.panda_kinematics import PandaKinematics,tool_pose
 
-SETTINGS={'calibration':{'origin_xyz_m':[.48,.01,.3]},'policy':{'sim_start_opening_m':[.5547317061010182,0,.17904387158518817], 'sim_workspace_center_m':[.45723170610101843,0,.09904387158518815], 'sim_workspace_radius_m':.2,'action_scale_m':[.23,.23,.13],'action_z_range_m':[-.13,.08]}}
+SETTINGS={'calibration':{'origin_xyz_m':[.48,.01,.3]},'policy':{'sim_start_opening_m':[.5547317061010182,0,.17904387158518817], 'action_scale_m':[.23,.23,.13],'action_z_range_m':[-.13,.08]}}
 
 def test_ballistic_crossing_and_missing_prediction_zeros():
     frame=PolicyFrame(SETTINGS);origin=np.array(SETTINGS['calibration']['origin_xyz_m']);ball=origin+[.1,0,.4]

@@ -48,8 +48,8 @@ def test_environment_reward_and_hidden_observation(monkeypatch):
     obs, reward, term, trunc, info = core.step(np.zeros(3))
     terms = info['reward_terms']
     assert abs(reward-sum(terms.values())) < 1e-12
-    assert -.020001 <= terms['distance'] <= 0
-    assert terms['in_box'] in (0, .08) and 0 <= terms['steady'] <= .1
+    assert set(terms) == {'catch', 'soft_impact', 'in_box', 'steadiness'}
+    assert terms == {'catch': 0., 'soft_impact': 0., 'in_box': 0., 'steadiness': 0.}
     assert np.all(obs[6:12] == 0)
     assert tuple(obs[19:22]) == (0, 0, -1)
 
@@ -61,3 +61,27 @@ def test_post_catch_continues(monkeypatch):
     core.metrics.retained = True
     _, _, terminated, truncated, _ = core.step(np.zeros(3))
     assert not terminated and not truncated and not core.done
+
+
+def test_steady_and_soft_reward():
+    from steady_motion_sensing import CatchReward
+    r = CatchReward()
+    assert sum(r.update(False, False, 0., None, .02).values()) == 0
+    assert r.update(False, False, 0., 1.25, .02)['soft_impact'] == .5
+    assert r.update(False, False, 0., 1.25, .02)['soft_impact'] == 0
+    assert r.update(True, True, 0., 1.25, .02)['catch'] == 1
+    terms = [r.update(True, True, 0., 1.25, .02) for _ in range(50)]
+    assert abs(sum(t['in_box'] for t in terms) - .5) < 1e-9
+    assert abs(sum(t['steadiness'] for t in terms) - .5) < 1e-9
+    assert r.update(True, True, .05, 1.25, .02)['steadiness'] == 0
+    assert sum(r.update(False, True, 0., 1.25, .02).values()) == 0
+
+
+def test_escape_is_latched_across_physics_steps(monkeypatch):
+    from steady_motion_sensing import SteadyMotionObservationCore, LimitedPoseCatchCore
+    core=SteadyMotionObservationCore(seed=72,drop_fraction=1)
+    monkeypatch.setattr(LimitedPoseCatchCore, '_metrics', lambda self: None)
+    core.metrics.entered=True; core.metrics.currently_outside=True
+    core._metrics()
+    core.metrics.currently_outside=False; core._metrics()
+    assert core.reward_escaped
