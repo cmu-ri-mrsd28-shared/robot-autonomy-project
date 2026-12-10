@@ -9,8 +9,8 @@ from sb3_contrib import CrossQ
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--checkpoint',type=Path,default=Path('artifacts/steady-motion-22-model/final_model.zip'))
-    p.add_argument('--output',type=Path,default=Path('artifacts/steady-motion-22-model/actor.npz'))
+    p.add_argument('--checkpoint',type=Path,default=Path('artifacts/steady-motion-reference/final_model.zip'))
+    p.add_argument('--output',type=Path,default=Path('artifacts/steady-motion-reference/actor.npz'))
     a=p.parse_args();model=CrossQ.load(str(a.checkpoint),device='cpu');model.policy.set_training_mode(False)
     s=model.actor.state_dict();data={'checkpoint_sha256':np.array(hashlib.sha256(a.checkpoint.read_bytes()).hexdigest())}
     for i,j in enumerate([0,3,6]):

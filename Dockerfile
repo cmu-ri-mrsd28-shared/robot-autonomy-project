@@ -16,7 +16,7 @@ ENV PYTHONPATH=/app \
     ROS_HOSTNAME=127.0.0.1
 WORKDIR /app
 COPY catchbox/ catchbox/
-COPY artifacts/steady-motion-22-model/actor.npz artifacts/steady-motion-22-model/final_model.zip artifacts/steady-motion-22-model/
+COPY artifacts/steady-motion-reference/actor.npz artifacts/steady-motion-reference/final_model.zip artifacts/steady-motion-reference/
 COPY docker/ docker/
 # The ROS image entrypoint sources Noetic. The test creates its own ROS master.
 CMD ["python3", "docker/ros_pipeline_test.py"]

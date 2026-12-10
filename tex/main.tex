@@ -55,7 +55,7 @@ CrossQ combines policy search with value-function learning. The actor chooses wh
  \centering
  \caption{CrossQ network and training settings.}
  \label{tab:network}
- \begin{tabular}{ll}
+ \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}ll@{}}
   \toprule
   Setting & Value \\
   \midrule
@@ -67,7 +67,7 @@ CrossQ combines policy search with value-function learning. The actor chooses wh
   Batch size / discount & 256 / 0.99 \\
   Gradient updates per step & 1 \\
   \bottomrule
- \end{tabular}
+ \end{tabular*}
 \end{table}
 
 The earlier steady-motion experiments used the reward
@@ -84,45 +84,68 @@ The adapter maps the actor output to a box-opening position in the robot base fr
 \subsection{Experimental Setup}
 The MuJoCo setup uses a 3D-printed-box model. Earlier experiments used a $40\,\mathrm{mm}$ ball. The reward experiments use the measured diameter and mass of the yellow ball: $50.8\,\mathrm{mm}$ and $19.96\,\mathrm{g}$. Training mixes incoming trajectories and overhead drops, with varied release positions and velocities. Separate movement-required and overhead evaluation sets each contain 50 throws. The movement-required set is conditioned on a stationary box missing, and is therefore not a representative sample of all possible throws. We report the number of catches and how far the box opening moves after each confirmed catch. Post-catch movement is averaged over successful trials only.
 
-The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSense camera. The yellow foam ball may deform differently from the rigid sphere used in simulation. The calibrated physical home pose also differs from the current simulation home.
+The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSense camera. Figure~\ref{fig:ball-box} shows the ball and box. The yellow foam ball may deform differently from the rigid sphere used in simulation. The calibrated physical home pose also differs from the current simulation home.
+
+\begin{figure}[t]
+ \centering
+ \begin{minipage}[b]{0.40\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures/yellow-ball.png}\\
+  (a) Yellow ball
+ \end{minipage}\hfill
+ \begin{minipage}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures/box-stl.png}\\
+  (b) Catch box
+ \end{minipage}
+ \caption{(a) Yellow ball illustration: 50.8 mm diameter, 19.96 g. (b) Catch box: $150\times150\times100$ mm, excluding the handle. The simulated box and handle have a mass of 250 g.}
+ \label{fig:ball-box}
+\end{figure}
 
 \subsection{Results}
-\textbf{Overall performance:} Table~\ref{tab:results} is reserved for the selected model evaluated over three independently trained seeds. Use a final test set separate from the set used to choose the checkpoint.
+\textbf{Overall performance:} Table~\ref{tab:results} reports the 50k checkpoints of three independently trained CrossQ models. Each seed was evaluated on the same 50 movement-required throws and 50 overhead drops. These sets were also used to select checkpoints.
 \begin{table}[t]
  \centering
- \caption{Planned final evaluation: mean $\pm$ standard deviation across three training seeds.}
+ \caption{CrossQ evaluation at 50k steps. Values are mean $\pm$ standard deviation across three seeds.}
  \label{tab:results}
- \begin{tabular}{lcc}
+ \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcc@{}}
   \toprule
   Throw set & Success (\%) & Post-catch path (cm) \\
   \midrule
-  Movement-required & [TBD] & [TBD] \\
-  Overhead & [TBD] & [TBD] \\
+  Movement-required & $34.0 \pm 22.5$ & $14.0 \pm 2.7$ \\
+  Overhead & $86.7 \pm 3.1$ & $19.3 \pm 6.2$ \\
   \bottomrule
- \end{tabular}
+ \end{tabular*}
 \end{table}
 
 \textbf{Reward components:} Table~\ref{tab:rewards} compares six reward shapes trained from scratch using one seed each. The full reward pays one point for a confirmed catch, five per second for the ball being inside, and up to one per second for a still box. It also retains the distance penalty from Eq.~\eqref{eq:reward}. The in-box and steadiness terms begin when the ball enters the box, before a catch is confirmed.
 
 \begin{table}[t]
  \centering
- \caption{Reward experiments with the yellow-ball model. M and O are movement-required and overhead catches out of 50. Path is mean post-catch movement in cm at 100k, averaged over successful catches. Each row uses one training seed.}
+ \caption{Reward comparison for one training seed. Catch counts are out of 50 throws. Movement is the mean after successful catches.}
  \label{tab:rewards}
+ \footnotesize
  \setlength{\tabcolsep}{2pt}
- \scriptsize
- \begin{tabular}{lrrrrrr}
+ \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcrrrr@{}}
   \toprule
-  & \multicolumn{2}{c}{M catches} & \multicolumn{2}{c}{O catches} & \multicolumn{2}{c}{Path at 100k} \\
-  Reward & 50k & 100k & 50k & 100k & M & O \\
+  & & \multicolumn{2}{c}{Movement-required} & \multicolumn{2}{c}{Overhead} \\
+  \cmidrule(lr){3-4} \cmidrule(lr){5-6}
+  Reward & Steps & Catches & \shortstack{Path\\(cm)} & Catches & \shortstack{Path\\(cm)} \\
   \midrule
-  Catch only & 0 & 0 & 42 & 41 & --- & 11.3 \\
-  + Distance & 0 & 0 & 42 & 42 & --- & 21.7 \\
-  + In-box & 19 & 24 & 44 & 44 & 11.2 & 15.9 \\
-  + Steady & 0 & 1 & 42 & 42 & 7.2 & 5.7 \\
-  + In-box + steady & 24 & 26 & 42 & 42 & 9.3 & 10.4 \\
-  Full reward & 30 & 21 & 42 & 42 & 13.2 & 14.0 \\
+  Catch only & 50k & 0 & --- & 42 & 16.2 \\
+   & 100k & 0 & --- & 41 & 11.3 \\
+  Catch + distance & 50k & 0 & --- & 42 & 19.2 \\
+   & 100k & 0 & --- & 42 & 21.7 \\
+  Catch + in-box & 50k & 19 & 13.4 & 44 & 19.4 \\
+   & 100k & 24 & 11.2 & 44 & 15.9 \\
+  Catch + steady & 50k & 0 & --- & 42 & 12.4 \\
+   & 100k & 1 & 7.2 & 42 & 5.7 \\
+  \shortstack[l]{Catch + in-box\\+ steady} & 50k & 24 & 10.8 & 42 & 7.2 \\
+   & 100k & 26 & 9.3 & 42 & 10.4 \\
+  Full reward & 50k & 30 & 11.2 & 42 & 12.9 \\
+   & 100k & 21 & 13.2 & 42 & 14.0 \\
   \bottomrule
- \end{tabular}
+ \end{tabular*}
 \end{table}
 
 The variants with an in-box reward caught more movement-required throws in this seed. The full-reward model performed best at 50k, while its 100k checkpoint caught fewer throws. The single successful movement-required catch for catch + steady makes its movement average particularly uncertain.

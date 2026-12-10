@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from catchbox.hardware.policy import Actor
+from catchbox.hardware.policy import Actor, DEFAULT_ACTOR
 from catchbox.hardware.policy_frame import PolicyFrame
 from catchbox.hardware.observation import build_steady_observation,interception
 from catchbox.hardware.panda_kinematics import PandaKinematics,tool_pose
@@ -18,7 +18,8 @@ def test_ballistic_crossing_and_missing_prediction_zeros():
 
 def test_numpy_actor_matches_saved_policy():
     from sb3_contrib import CrossQ
-    model=CrossQ.load('artifacts/steady-motion-22-model/final_model.zip',device='cpu')
+    assert DEFAULT_ACTOR.parent.name == 'steady-motion-reference'
+    model=CrossQ.load(str(DEFAULT_ACTOR.with_name('final_model.zip')),device='cpu')
     actor=Actor();rng=np.random.default_rng(7)
     for obs in rng.uniform(-3,3,(100,22)).astype(np.float32):
         np.testing.assert_allclose(actor.predict(obs),model.predict(obs,deterministic=True)[0],rtol=1e-4,atol=1e-4)

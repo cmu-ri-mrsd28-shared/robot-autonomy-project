@@ -38,7 +38,7 @@ reward = catch + dt * (5 * in_box + steady - distance),  dt = 0.02 s
 
 The full-reward 50k checkpoint is the **reference model**. It caught 30/50 movement-required throws and 42/50 overhead drops. Mean post-catch motion was 11.2 cm and 12.9 cm respectively. The 100k full-reward checkpoint caught fewer movement-required throws. The catch + in-box + steady model reached 26/50 at 100k and moved 9.3 cm after those catches. These are single-seed findings, not a general ranking.
 
-The saved reference is `artifacts/steady-motion-reference/model.zip`, with a NumPy actor export at `artifacts/steady-motion-reference/actor.npz`. The test throws are in `data/yellow-ball-evaluation/`. The export matches the saved actor numerically. Neither the reference model nor its export has replaced the active hardware policy or been validated on the physical robot. The training implementation for this study and raw run files remain in the local experiment workspace rather than the production package.
+The saved reference is `artifacts/steady-motion-reference/final_model.zip`, with a NumPy actor export at `artifacts/steady-motion-reference/actor.npz`. The test throws are in `data/yellow-ball-evaluation/`. The export matches the saved actor numerically. The hardware model node defaults to this actor. It has not been validated on the physical robot. The training implementation for this study and raw run files remain in the local experiment workspace rather than the production package.
 
 ## Earlier held-out results (40 mm ball)
 

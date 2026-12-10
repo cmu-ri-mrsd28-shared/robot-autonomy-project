@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib
 import numpy as np
 
-DEFAULT_ACTOR = Path(__file__).resolve().parents[2] / 'artifacts' / 'steady-motion-22-model' / 'actor.npz'
+DEFAULT_ACTOR = Path(__file__).resolve().parents[2] / 'artifacts' / 'steady-motion-reference' / 'actor.npz'
 
 class Actor:
     def __init__(self, path=DEFAULT_ACTOR, checkpoint=None):

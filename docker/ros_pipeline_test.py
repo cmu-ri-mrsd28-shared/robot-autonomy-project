@@ -86,7 +86,7 @@ def main():
                 raise RuntimeError('Unknown hidden ball must withhold model targets')
             print('PASS: hidden ball with unknown location withholds model targets',flush=True)
             f.flush()
-            if 'steady-motion-22-model/actor.npz' not in out.read_text():raise RuntimeError('Steady-motion actor was not loaded')
+            if 'steady-motion-reference/actor.npz' not in out.read_text():raise RuntimeError('Steady-motion actor was not loaded')
             print('PASS: steady-motion actor loaded; fake ball -> 22 model inputs -> policy targets -> adapter joint stream',flush=True)
             print('PASS: timing and action logs recorded; no robot connection was opened',flush=True)
             print('All ROS pipeline checks passed.',flush=True)
