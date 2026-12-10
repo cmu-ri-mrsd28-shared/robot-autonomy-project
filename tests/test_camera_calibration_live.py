@@ -153,6 +153,15 @@ def test_flat_face_requires_a_nonzero_normal(live_tool, calibration_samples):
 
 
 
+@pytest.mark.parametrize(("color", "radius_m"), [("yellow", 0.0254), ("orange", 0.02), ("white", 0.02)])
+def test_ball_color_sets_radius(live_tool, monkeypatch, color, radius_m):
+    monkeypatch.setattr(sys, "argv", ["calibrate_camera_live.py", "--ball-color", color])
+    captured = []
+    monkeypatch.setattr(live_tool, "collect", lambda args: captured.append(args.ball_radius_m))
+    assert live_tool.main() == 0
+    assert captured == [radius_m]
+
+
 def test_ball_size_is_preserved_when_resuming(live_tool):
     assert live_tool.recorded_ball_radius({}, None) == 0.02
     assert live_tool.recorded_ball_radius({"ball_radius_m": 0.0254}, None) == 0.0254

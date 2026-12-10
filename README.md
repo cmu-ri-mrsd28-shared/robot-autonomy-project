@@ -142,9 +142,9 @@ python -B scripts/calibrate_camera_live.py --robot ros --ros-topic "$topic" \
   --preview --ball-color orange
 ```
 
-For a yellow ball, use `--ball-color yellow`. Add `--ball-diameter-mm 50.8`
-for the 2-inch lab ball. For a 40 mm ball, omit the diameter flag.
-Use a new sample file when you change ball sizes. For white, omit the color flag.
+For the 2-inch lab ball, use `--ball-color yellow`. White and orange mode use
+a 40 mm ball. White is the default. Use a new sample file when you change
+ball sizes.
 For manual pose entry, use
 `--robot manual` and paste all 16 numbers from the measured `O_T_EE` when
 prompted. If the yellow ball is dim, try `--brightness 90`.

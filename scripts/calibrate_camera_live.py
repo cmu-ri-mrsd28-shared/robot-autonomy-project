@@ -54,6 +54,7 @@ WINDOW = "Camera calibration: still ball"
 DEFAULT_OUT = Path("calibration/camera_to_base.json")
 DEFAULT_SAMPLES = Path("calibration/camera_samples.json")
 MIN_SAMPLES = 6
+YELLOW_BALL_RADIUS_M = 0.0254
 # Turning the wrist at least this much between spots lets the solver find the
 # ball's position on the box. Below it, a measured --ball-offset is required.
 MIN_ROTATION_SPREAD_DEG = 25.0
@@ -550,8 +551,6 @@ def collect(args):
         elif args.samples.exists():
             print(f"Note: starting fresh; {args.samples} will be overwritten at the first "
                   "spot (use --resume to add to it).")
-        if args.ball_radius_m is None:
-            args.ball_radius_m = BALL_RADIUS_M
         session = {"camera_serial": serial, "ball_radius_m": args.ball_radius_m, "samples": samples}
         align = rs.align(rs.stream.color)
         print(__doc__.split("Afterwards")[0])
@@ -628,11 +627,9 @@ def main():
                             "The ball radius is added along the normal.")
     parser.add_argument("--preview", action="store_true", help="Show the camera view")
     parser.add_argument("--ball-color", choices=("white", "orange", "yellow"), default="white",
-                        help="Color of the calibration ball (default white)")
+                        help="Calibration ball (yellow: 2 inches; white/orange: 40 mm; default white)")
     parser.add_argument("--brightness", type=int,
                         help="Minimum ball-pixel brightness (default 110 for yellow, 170 otherwise)")
-    parser.add_argument("--ball-diameter-mm", type=float,
-                        help="Measured ball diameter (default 40 mm for a new session)")
     parser.add_argument("--fps", type=int, choices=(15, 30), default=30,
                         help="RGB and depth frame rate (default 30)")
     parser.add_argument("--average-s", type=float, default=1.0,
@@ -649,18 +646,14 @@ def main():
     args = parser.parse_args()
     if args.brightness is None:
         args.brightness = 110 if args.ball_color == "yellow" else 170
-    args.ball_radius_m = None
-    if args.ball_diameter_mm is not None:
-        if not math.isfinite(args.ball_diameter_mm) or args.ball_diameter_mm <= 0:
-            parser.error("--ball-diameter-mm must be positive and finite")
-        args.ball_radius_m = args.ball_diameter_mm / 2000
+    args.ball_radius_m = YELLOW_BALL_RADIUS_M if args.ball_color == "yellow" else BALL_RADIUS_M
     if not 0 <= args.brightness <= 255:
         parser.error("--brightness must be between 0 and 255")
 
     if args.refit:
         try:
             saved = json.loads(args.refit.read_text())
-            args.ball_radius_m = recorded_ball_radius(saved, args.ball_radius_m)
+            args.ball_radius_m = recorded_ball_radius(saved, None)
             ok = report_and_save(saved["samples"], saved.get("camera_serial"), args)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             print(f"Could not solve: {exc}", file=sys.stderr)
