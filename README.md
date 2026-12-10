@@ -6,7 +6,7 @@ A MuJoCo / robosuite simulation of a Franka catching a table-tennis ball in a 3D
 
 ## Model and results
 
-The ROS model node loads the yellow-ball reference actor from `artifacts/steady-motion-reference/`. Its [reward experiments](docs/REWARD_EXPERIMENTS.md) were evaluated in simulation; this actor has not yet been validated on the physical robot. The MuJoCo rollout script still defaults to the earlier checkpoint, as described in the [steady-motion guide](docs/STEADY_MOTION.md).
+The ROS model node loads the 250k-step CrossQ actor from `artifacts/steady-motion-reference/`. This model was trained with the earlier 40 mm simulated ball and has not yet been validated on the physical robot. See the [reward experiments](docs/REWARD_EXPERIMENTS.md) for evaluation details. The MuJoCo rollout script still defaults to the earlier checkpoint, as described in the [steady-motion guide](docs/STEADY_MOTION.md).
 
 The original model is `artifacts/limited-thin-model/final_model.zip`. It was trained from scratch for 50,000 decisions using the thin box, a 20 ms decision interval, and joint targets for joints 1, 4 and 6. On 50 held-out simulated throws, the ball entered on 50 and remained in the box for one second on 49. On 20 harder throws aimed near opposite sides of the workspace, the corrected metric measured 13 retained catches. These results use exact simulated ball tracking and an ideal rigid grasp.
 

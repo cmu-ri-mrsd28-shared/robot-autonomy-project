@@ -130,7 +130,7 @@ def main():
     if not 0<args.rate<=100:raise ValueError('rate must be between 0 and 100 Hz')
     with open(args.config) as f:settings=yaml.safe_load(f)
     rospy.init_node('catchbox_model');log=EventLog(args.log);node=ModelNode(settings,Actor(),rospy,log,throw_gate=args.throw_gate);rate=rospy.Rate(args.rate)
-    rospy.loginfo('Loaded reference actor: %s',DEFAULT_ACTOR)
+    rospy.loginfo('Loaded 250k-step CrossQ actor: %s',DEFAULT_ACTOR)
     rospy.loginfo('Throw gate %s',"ENABLED" if args.throw_gate else "disabled (use --throw-gate to enable)");log.write('settings',throw_gate=args.throw_gate)
     try:
         while not rospy.is_shutdown():
