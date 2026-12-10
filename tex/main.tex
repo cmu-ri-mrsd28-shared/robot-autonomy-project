@@ -5,6 +5,8 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{url}
+\usepackage{float}
+\usepackage{stfloats}
 
 \title{\textit{Catch it!} Actor--Critic Manipulator Control for Ball Interception}
 \author{\IEEEauthorblockN{Tyler Coy, Ashutosh Kumar, Patrick Basquel}
@@ -15,39 +17,184 @@
 \maketitle
 
 \begin{abstract}
-Catching a ball requires a manipulator to estimate its trajectory and move a receiver before impact. We investigate an actor--critic policy trained in MuJoCo to control a Franka Panda holding a catch box. The policy uses ball and box state, a predicted intercept, and tracking flags to command box-opening positions. A RealSense RGB-D pipeline provides ball state on hardware, and an inverse-kinematics adapter converts policy outputs into joint commands. We evaluate catching and post-catch motion in simulation and demonstrate the integrated system on hardware. [Add the final quantitative result after evaluation.]
+Catching a ball requires a manipulator to estimate its trajectory and move a receiver before impact. We investigate an actor--critic policy trained in MuJoCo to control a Franka Panda holding a catch box. The policy uses ball and box state, a predicted intercept, and tracking flags to command box-opening positions. A RealSense RGB-D pipeline provides ball state on hardware, and an inverse-kinematics adapter converts policy outputs into joint commands. We evaluate catching and post-catch motion in simulation and demonstrate the integrated system on hardware. Across three simulation seeds at 100k steps, SAC caught an average of 35 of 50 movement-required throws. In preliminary hardware trials, four catches were recorded across approximately 50 throws.
 \end{abstract}
+
+
 
 \section{Introduction}
 Robotic catching combines short reaction times, uncertain visual measurements, and the need to retain a moving object after impact. An effective receiver must move toward the ball while respecting the manipulator's workspace and actuation limits. We study whether a compact reinforcement-learning (RL) policy can generate useful interception commands for a fixed-base arm equipped with a 3D-printed catch box.
 
+
+
 Our system combines simulated actor--critic training, RGB-D ball tracking, and a position-control adapter for a Franka Panda. We investigate the influence of reward components, training duration, and learning algorithm on catch success and post-catch motion. The policy and control pipeline were also exercised on the physical robot.
 
-This project builds on the course treatment of Markov decision processes and value-function learning. The robot selects an action from its estimated state, receives a reward, and observes the resulting transition. We extend these ideas to continuous manipulator control using neural networks. An actor proposes box-position commands, while critics estimate their expected future return. Because the ball may be occluded and its state is estimated from camera measurements, the policy operates with partial observations.
+This project builds on the course treatment of Markov decision processes and value-function learning. The robot selects an action from its estimated state, receives a reward, and observes the resulting transition. We extend these ideas to continuous manipulator control using neural networks. An actor proposes box-position commands, while critics estimate their expected future return. The policy operates with partial observations, as the ball may be occluded and its state is estimated from camera measurements.
+
+\begin{figure*}[!b]
+    \centering
+    \includegraphics[width=\textwidth]{figures/autonomy-arch-system-overview.png}
+    \caption{Ball tracking, policy inference, and manipulator control.}
+    \label{fig:system}
+\end{figure*}
 
 \section{Related Work}
-Zhang \emph{et al.}~\cite{catchit} use RL to coordinate a mobile manipulator and dexterous hand for catching, first learning tracking and then catching. Our setup instead uses a fixed-base manipulator and a passive box, with a restricted position controller. Building on the course treatment of value functions and policy search, we train with CrossQ~\cite{crossq} and plan comparisons with soft actor--critic (SAC)~\cite{sac} and proximal policy optimization (PPO)~\cite{ppo}. This comparison contrasts related off-policy actor--critic methods with PPO, the policy-search method discussed in class.
+Reinforcement learning has been used to coordinate a mobile manipulator and dexterous hand for catching, with tracking learned before catching~\cite{catchit}. Our setup instead uses a fixed-base manipulator and a passive box, with a restricted position controller. Building on the course treatment of value functions and policy search, we compare CrossQ~\cite{crossq}, soft actor--critic (SAC)~\cite{sac}, and proximal policy optimization (PPO)~\cite{ppo}. This comparison contrasts related off-policy actor--critic methods with PPO, the policy-search method discussed in class.
 
 \section{Problem Formulation}
+\begin{figure}[H]
+    \centering
+    \IfFileExists{figures/Annotated Franka Panda robotics lab.png}{\includegraphics[width=0.8\linewidth]{figures/Annotated Franka Panda robotics lab.png}}{\fbox{System setup image needed}}
+    \caption{System Setup}
+    \label{fig:physical-setup}
+\end{figure}
 The robot must move the box beneath a ball and retain it. The policy observes the position and velocity of the box opening and the ball. It also receives the predicted position, velocity, and time at interception, along with flags indicating whether tracking and prediction are valid and whether the ball is believed to be in the box. The policy outputs a desired position offset from the starting box opening.
 
 The opening target is constrained to a sphere of radius $0.20\,\mathrm{m}$ around its starting position. A simulated catch is counted when the whole ball remains inside the box for one continuous second. The policy acts every $20\,\mathrm{ms}$ in simulation. Episodes last at most $3.5\,\mathrm{s}$ and may end earlier on a miss or controller fault.
 
 \section{Method}
 \subsection{System Overview}
-The system combines a vision node, policy node, and motion adapter. Vision estimates the ball state. The robot joint measurements provide the box-opening state through forward kinematics. The policy produces an opening target, which the adapter maps to joint commands. Figure~\ref{fig:system} is a placeholder for the system diagram.
-\begin{figure}[t]
-    \centering
-    % Upload a final system diagram and replace this placeholder.
-    \fbox{\parbox[c][0.9in][c]{0.9\linewidth}{\centering [System overview figure]}}
-    \caption{Ball tracking, policy inference, and manipulator control.}
-    \label{fig:system}
-\end{figure}
+The system combines a vision node, policy node, and motion adapter. Vision estimates the ball state. The robot joint measurements provide the box-opening state through forward kinematics. The policy produces an opening target, which the adapter maps to joint commands. Figure~\ref{fig:system} shows the system.
+
 
 \subsection{Ball State and Intercept Estimation}
-An Intel RealSense RGB-D camera observes the ball. The vision pipeline detects and tracks the colored ball, estimates its 3D position, and transforms it to the robot base frame using camera-to-robot calibration. A short history of position measurements provides a velocity estimate. The intercept estimate predicts where the trajectory crosses the box-opening height, together with velocity and time at that crossing. Tracking and in-box flags describe whether the ball is visible and where it is believed to be. A ball that disappears near the opening may be marked as probably inside, but this does not confirm a catch.
+An Intel RealSense RGB-D camera observes the ball. The vision pipeline detects and tracks the colored ball, estimates its 3D position, and transforms it to the robot base frame using camera-to-robot calibration. A short history of position measurements provides a velocity estimate. The intercept estimate predicts where the trajectory crosses the box-opening height, together with velocity and time at that crossing. Tracking and in-box flags describe whether the ball is visible and where it is believed to be. A ball that disappears near the opening may be marked as probably inside, but this does not confirm a catch. Figure~\ref{fig:vision} summarizes the per-frame vision pipeline.
+
+\begin{figure}[t]
+    \centering
+    \IfFileExists{figures/perception_pipeline.png}{\includegraphics[width=0.9\columnwidth]{figures/perception_pipeline.png}}{\fbox{Perception pipeline image needed}}
+    \caption{Vision pipeline. Each RealSense frame is color-masked, filtered for round blobs, and localized in 3D; a lock-on state machine and in-box check use the separately detected catch box, and the ball state is transformed to the robot base frame, gated for jumps, fit with a ballistic model, and published to the policy node.}
+    \label{fig:vision}
+\end{figure}
 
 In simulation, a visibility-based camera model supplies noisy ball observations and can mark the ball hidden. It does not reproduce all image-processing errors or camera latency, so its estimates are more optimistic than those on hardware.
+
+\subsubsection{Ball Detection and Tracking}
+
+We use an Intel RealSense D435 camera to track a yellow foam ball of diameter $50.8\,\mathrm{mm}$. Each RGB frame is converted to the Hue, Saturation, and Value (HSV) color space, where color thresholds are applied to isolate the ball. The resulting contours are filtered based on their size, circularity, and fill ratio to reject unrelated objects.
+
+\begin{figure}[H]
+    \centering
+    \IfFileExists{figures/live_trajectory.jpeg}{\includegraphics[width=0.8\linewidth]{figures/live_trajectory.jpeg}}{\fbox{Live trajectory image needed}}
+    \caption{Ball tracking and trajectory}
+    \label{fig:trajectory}
+\end{figure}
+
+A tracking lock is established after two consistent detections. Once the ball is tracked, its image-plane velocity is used to predict its location in the subsequent frame. Candidate detections are associated with the existing track based on their proximity to the predicted location and consistency in apparent size.
+
+During fast motion, motion blur can distort the ball's contour, making conventional contour-based detection unreliable. To maintain tracking under these conditions, a Hough circle search is performed near the predicted ball location. Restricting this search to an existing track reduces false detections from other circular objects in the scene.
+
+\subsubsection{3D Position Estimation}
+
+The tracking algorithm provides the pixel coordinates of the ball center and its apparent radius. To recover its three-dimensional position, we obtain the median valid depth within a small region around the detected center in the aligned depth image. Since the measured depth corresponds to the visible surface of the ball, the estimated position is shifted by one physical radius along the viewing direction to recover the ball center.
+
+Depth measurements can become unreliable when the ball occupies a small region of the image or when the depth sensor captures the background behind it. In such cases, we estimate the depth using the known physical radius of the ball and the pinhole camera model,
+\begin{equation}
+    Z = \frac{f_x R}{r},
+    \label{eq:depth_estimation}
+\end{equation}
+where $f_x$ is the camera focal length in pixels, $R$ is the physical radius of the ball, and $r$ is its observed radius in pixels.
+
+The estimated ball position is then transformed from the camera coordinate frame to the Franka base frame using the calibrated extrinsic transformation,
+\begin{equation}
+    {}^{B}\mathbf{p} =
+    {}^{B}\mathbf{R}_{C}\,{}^{C}\mathbf{p}
+    + {}^{B}\mathbf{t}_{C},
+    \label{eq:camera_transform}
+\end{equation}
+where ${}^{B}\mathbf{R}_{C}$ and ${}^{B}\mathbf{t}_{C}$ represent the rotation and translation from the camera frame to the robot base frame, respectively. This allows the ball and the box opening to be represented in a common coordinate frame.
+
+\subsubsection{Velocity Estimation}
+
+While each observation provides the instantaneous position of the ball, estimating its future trajectory requires knowledge of its velocity. We maintain a sliding window of timestamped position measurements spanning the most recent $150\,\mathrm{ms}$.
+
+Assuming gravity is the dominant force acting on the ball during free flight, its motion can be modeled as
+\begin{equation}
+    \mathbf{p}(t) =
+    \mathbf{p}_0 + \mathbf{v}_0 t
+    + \frac{1}{2}\mathbf{g}t^2,
+    \label{eq:ballistic_model}
+\end{equation}
+where $\mathbf{p}_0$ and $\mathbf{v}_0$ represent the position and velocity at the latest observation, respectively, and
+$\mathbf{g}=[0,0,-9.81]^T\,\mathrm{m/s^2}$.
+
+Once at least three measurements are available, the current position and velocity are estimated using a weighted least-squares fit,
+\begin{equation}
+    \min_{\mathbf{p}_0,\mathbf{v}_0}
+    \sum_{i=1}^{N}
+    \left\|
+    \mathbf{p}_i-\mathbf{p}_0-\mathbf{v}_0t_i
+    -\frac{1}{2}\mathbf{g}t_i^2
+    \right\|_{\mathbf{W}_i}^{2},
+    \label{eq:velocity_estimation}
+\end{equation}
+where $\mathbf{p}_i$ is the measured ball position, $t_i$ is the measurement time relative to the latest observation, and $\mathbf{W}_i$ is the measurement weighting matrix.
+
+Since depth measurements are more susceptible to noise, errors along the camera's viewing direction are assigned a lower weight than errors perpendicular to it. Outliers are iteratively rejected when sufficient measurements are available. The estimation history is reset when a new ball is tracked or when the gap between observations exceeds $100\,\mathrm{ms}$.
+
+\subsubsection{Trajectory Prediction and Intercept Estimation}
+
+
+
+With the current position and velocity available, the ballistic model in Eq.~\eqref{eq:ballistic_model} can be extrapolated to predict where and when the ball will reach the box opening. We define the interception plane at the initial height of the box opening, $h_0$, providing a fixed reference independent of the subsequent motion of the manipulator.
+
+The time to interception, $t_c$, is obtained by solving the vertical component of the ballistic equation,
+\begin{equation}
+    p_{0,z} + v_{0,z}t_c
+    - \frac{1}{2}gt_c^2 = h_0,
+    \label{eq:intercept_time}
+\end{equation}
+where $g=9.81\,\mathrm{m/s^2}$.
+
+A ball following a parabolic trajectory may cross the same height twice, once during ascent and once during descent. Since the ball must enter the box from above, we select the earliest positive real solution satisfying
+\begin{equation}
+    v_{0,z}-gt_c < 0.
+    \label{eq:descending_condition}
+\end{equation}
+
+The predicted position and velocity at interception are then computed as
+\begin{align}
+    \mathbf{p}_c &=
+    \mathbf{p}_0+\mathbf{v}_0t_c+
+    \frac{1}{2}\mathbf{g}t_c^2,
+    \label{eq:intercept_position}\\
+    \mathbf{v}_c &=
+    \mathbf{v}_0+\mathbf{g}t_c.
+    \label{eq:intercept_velocity}
+\end{align}
+
+Together, $\mathbf{p}_c$, $\mathbf{v}_c$, and $t_c$ describe where the ball is expected to arrive, its velocity at arrival, and the time available for the manipulator to reach the interception point. These estimates are updated as new observations become available throughout the flight.
+
+\subsubsection{Occlusion and Tracking Validity}
+
+As the ball approaches the box, the rim may partially or completely occlude it. This introduces uncertainty in determining whether the ball has entered the box or simply disappeared from the camera's view.
+
+To address this, the vision pipeline uses the detected box location, the ball's recent depth measurements, and its direction of motion to infer a probable entry. If a descending ball disappears near the box opening for more than $100\,\mathrm{ms}$ at a plausible depth, it may be classified as probably inside. A ball that disappears elsewhere is treated as hidden, with its location unknown.
+
+The tracking and prediction validity flags indicate whether reliable velocity and intercept estimates are available. The in-box state is represented using three discrete values: $-1$ for unknown, $0$ for outside, and $1$ for inside or probably inside. Unavailable measurements are replaced with zeros, and the corresponding validity flags are updated.
+
+In simulation, camera visibility is approximated by casting a ray from the camera to the ball center. Gaussian noise with a standard deviation of $2\,\mathrm{mm}$ is added to visible position measurements, and velocity is estimated from the latest three to five observations. This approximates measurement uncertainty and occlusion while omitting image-processing errors and camera latency.
+
+The resulting ball state, predicted intercept, and validity indicators provide a description of both the current and anticipated motion of the ball. These quantities are combined with the position and velocity of the box opening, obtained through robot kinematics, to form the observation supplied to the reinforcement learning policy.
+
+
+\begin{figure}[!t]
+ \centering
+ \begin{minipage}[b]{0.40\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures/yellow-ball.png}\\
+  (a) Yellow ball
+ \end{minipage}\hfill
+ \begin{minipage}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures/box-stl.png}\\
+  (b) Catch box
+ \end{minipage}
+ \caption{(a) Yellow ball illustration: 50.8 mm diameter, approximately 20 g. (b) Catch box: $150\times150\times100$ mm, excluding the handle. The simulated box and handle have a mass of 250 g.}
+ \label{fig:ball-box}
+\end{figure}
+
+
 
 \subsection{Policy Learning}
 CrossQ combines policy search with value-function learning. The actor chooses where to move the box, and two critics estimate the expected return of its actions. Table~\ref{tab:network} lists the network and training settings.
@@ -70,6 +217,8 @@ CrossQ combines policy search with value-function learning. The actor chooses wh
  \end{tabular*}
 \end{table}
 
+
+
 The reference model uses the reward
 \begin{equation}
  r_t=r_{\mathrm{catch}}+\Delta t\left(5r_{\mathrm{in}}+r_{\mathrm{steady}}-r_{\mathrm{dist}}\right),
@@ -77,34 +226,59 @@ The reference model uses the reward
 \end{equation}
 where $\Delta t=0.02\,\mathrm{s}$. The catch term pays one point after the ball remains inside the box for one continuous second. The in-box term is one while the ball is fully inside. The steadiness term is $r_{\mathrm{steady}}=r_{\mathrm{in}}\max(0,1-\|v_{\mathrm{box}}\|/0.05)$, with speed in m/s. The distance penalty is $r_{\mathrm{dist}}=(1-r_{\mathrm{in}})\min(d/0.20,1)^2$, where $d$ is the distance from the ball to the box opening in meters. The in-box and steadiness terms are paid from entry, before the catch is confirmed.
 
+
+
 \subsection{Manipulator Control}
-The adapter maps the actor output to a box-opening position in the robot base frame. Restricted nonlinear least-squares inverse kinematics moves joints 1 and 4, while joint 6 counter-rotates joint 4 to approximately maintain box orientation. Joint commands are smoothed with velocity and acceleration limits and streamed through FrankaPy. The workspace limit applies to the calculated box-opening position. It does not account for the full volume of the arm or box, so collision clearance must be checked separately.
+The adapter maps the actor output to a box-opening position in the robot base frame. Restricted nonlinear least-squares inverse kinematics moves joints 1 and 4, while joint 6 counter-rotates joint 4 to approximately maintain box orientation. Joint commands are smoothed with velocity and acceleration limits and streamed through FrankaPy. The workspace limit applies to the calculated box-opening position. The limit does not account for the full volume of the arm or box. Collision clearance was checked during the bring-up process.
+
+
+
+
+
+
+
+\subsection{Emptying the Box After a Catch}
+After a catch, the ball must be removed from the box before the next throw, so the motion adapter runs a short drop sequence that takes the arm away from the policy. The sequence starts only after the vision node's in-box flag has reported the ball inside, with fresh messages, for $0.5\,\mathrm{s}$ without a break. A brief in-box reading from a ball bouncing off the rim, or a stale or missing flag, does not start it. While the sequence runs, the adapter ignores opening targets from the policy, and the joint limiter switches from the catching limits of $1\,\mathrm{rad/s}$ and $4\,\mathrm{rad/s^2}$ to slower limits of $0.5\,\mathrm{rad/s}$ and $2\,\mathrm{rad/s^2}$.
+
+The arm first returns to the home catch pose. With the box kept level, it moves the opening $0.15\,\mathrm{m}$ toward the robot's right and then lowers it by $0.10\,\mathrm{m}$. It then tips the box $110^\circ$ toward the robot's left about a horizontal axis through the opening, so the ball rolls out over the side wall. The initial shift to the right keeps the wrist and box away from a shelf on the robot's left. Tipping directly from home would carry them about $13\,\mathrm{cm}$ past the left edge of the safety sphere, while shifting first keeps them within about $1\,\mathrm{cm}$ of it. The shifted and lowered opening lies $\sqrt{0.15^2+0.10^2}\approx0.18\,\mathrm{m}$ from the sphere center, inside the $0.20\,\mathrm{m}$ limit. The box is not tipped forward or backward because, from this home pose, that would require the shoulder to swing by more than $1.5\,\mathrm{rad}$.
+
+The arm holds the tipped pose until the in-box flag has reported the ball outside the box for $0.5\,\mathrm{s}$. It then retraces the same waypoints back to home and resumes catching. If the camera never confirms that the ball has left, the arm stays tipped and the adapter warns the operator, who can clear the in-box state from the camera preview once the box is empty.
+
+The drop path is planned once, when the adapter starts. It consists of ten joint-space waypoints: home, three for the sideways shift, two for lowering, and four for tipping. Each waypoint is found by bounded nonlinear least squares over all seven joints. The cost combines the opening position error, the box orientation error, and a lightly weighted distance from the home configuration, so the solver picks the posture closest to the catch pose. A waypoint is accepted only if it places the opening within $3\,\mathrm{mm}$ and the box within $3^\circ$ of its target while staying $0.05\,\mathrm{rad}$ inside the joint limits. The arm comes to rest at every waypoint, and the limiter moves all joints together along a straight joint-space line between them. Each segment is therefore sampled at 25 points and checked to keep the opening inside the safety sphere and the hand above the minimum height. If any check fails, the adapter refuses to start. In MuJoCo simulation with the printed box, the sequence tips the ball out after a catch and returns the arm to home.
 
 \section{Experiments}
-\subsection{Experimental Setup}
-The MuJoCo setup uses a 3D-printed-box model. Earlier experiments used a $40\,\mathrm{mm}$ ball. The reward experiments use the measured diameter and mass of the yellow ball: $50.8\,\mathrm{mm}$ and $19.96\,\mathrm{g}$. Training mixes incoming trajectories and overhead drops, with varied release positions and velocities. Separate movement-required and overhead evaluation sets each contain 50 throws. The movement-required set is conditioned on a stationary box missing, and is therefore not a representative sample of all possible throws. We report the number of catches and how far the box opening moves after each confirmed catch. Post-catch movement is averaged over successful trials only.
 
-The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSense camera. Figure~\ref{fig:ball-box} shows the ball and box. The yellow foam ball may deform differently from the rigid sphere used in simulation. The calibrated physical home pose also differs from the current simulation home.
-
-\begin{figure}[t]
+\begin{figure}[!t]
  \centering
- \begin{minipage}[b]{0.40\linewidth}
-  \centering
-  \includegraphics[width=\linewidth]{figures/yellow-ball.png}\\
-  (a) Yellow ball
- \end{minipage}\hfill
- \begin{minipage}[b]{0.48\linewidth}
-  \centering
-  \includegraphics[width=\linewidth]{figures/box-stl.png}\\
-  (b) Catch box
- \end{minipage}
- \caption{(a) Yellow ball illustration: 50.8 mm diameter, 19.96 g. (b) Catch box: $150\times150\times100$ mm, excluding the handle. The simulated box and handle have a mass of 250 g.}
- \label{fig:ball-box}
+ \includegraphics[width=\columnwidth]{figures/algorithm-reward.png}
+ \caption{Training return for each algorithm. Lines show the mean of 100-episode rolling averages across three seeds. Shading shows one standard deviation across seeds.}
+ \label{fig:algorithms}
 \end{figure}
 
-\subsection{Results}
-\textbf{Overall performance:} Table~\ref{tab:results} reports the 50k checkpoints of three independently trained CrossQ models. Each seed was evaluated on the same 50 movement-required throws and 50 overhead drops. These sets were also used to select checkpoints.
-\begin{table}[t]
+\begin{figure*}[!t]
+ \centering
+ \begin{minipage}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures/crossq-reward.png}\\[-0.5ex]
+  (a) Three-seed CrossQ training
+ \end{minipage}\hfill
+ \begin{minipage}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures/crossq-500k.png}\\[-0.5ex]
+  (b) Single-seed 500k run
+ \end{minipage}
+ \caption{CrossQ training return. Lines show 100-episode rolling means. (a) The line is the mean across three seeds and the shading is one standard deviation across seeds. (b) Shading is one standard deviation of episode returns within the rolling window. The runs use different rewards and ball sizes.}
+ \label{fig:crossq-reward}
+ \label{fig:training-duration}
+\end{figure*}
+\subsection{Experimental Setup}
+The MuJoCo setup uses a 3D-printed-box model. Earlier experiments used a $40\,\mathrm{mm}$ ball. The reward experiments use the yellow ball shown in Fig.~\ref{fig:ball-box}. Training mixes incoming trajectories and overhead drops, with varied release positions and velocities. The evaluation uses 50 incoming throws and 50 overhead drops. The throws are selected so that a stationary box would miss them. The drops start above the box. Post-catch motion is the distance travelled by the box opening after a confirmed catch, averaged over successful trials only.
+
+The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSense camera. The yellow foam ball may deform differently from the rigid sphere used in simulation.
+
+
+
+\begin{table}[!b]
  \centering
  \caption{CrossQ evaluation at 50k steps. Values are mean $\pm$ standard deviation across three seeds.}
  \label{tab:results}
@@ -118,61 +292,108 @@ The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSens
  \end{tabular*}
 \end{table}
 
+\subsection{Results}
+\textbf{Overall performance:} Table~\ref{tab:results} reports the 50k checkpoints of three independently trained CrossQ models. Each seed was evaluated on the same 50 movement-required throws and 50 overhead drops. These sets were also used to select checkpoints.
+
+
 Figure~\ref{fig:crossq-reward} shows training return across the three CrossQ seeds.
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/crossq-reward.png}
- \caption{CrossQ training return across three seeds. The line is the mean of 100-episode rolling averages. Shading shows one standard deviation across seeds.}
- \label{fig:crossq-reward}
-\end{figure}
+
 
 \textbf{Reward components:} Table~\ref{tab:rewards} compares six reward shapes trained from scratch using one seed each. The full reward pays one point for a confirmed catch, five per second for the ball being inside, and up to one per second for a still box. It also retains the distance penalty from Eq.~\eqref{eq:reward}. The in-box and steadiness terms begin when the ball enters the box, before a catch is confirmed.
 
-\begin{table}[t]
+\begin{table}[!ht]
  \centering
- \caption{Reward comparison for one training seed. Catch counts are out of 50 throws. Movement is the mean after successful catches.}
+ \caption{Comparison of reward functions used for training. Results are from one seed.}
  \label{tab:rewards}
- \footnotesize
- \setlength{\tabcolsep}{2pt}
+ \scriptsize
+ \setlength{\tabcolsep}{1pt}
  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcrrrr@{}}
   \toprule
-  & & \multicolumn{2}{c}{Movement-required} & \multicolumn{2}{c}{Overhead} \\
+  & & \multicolumn{2}{c}{Throws} & \multicolumn{2}{c}{Drops} \\
   \cmidrule(lr){3-4} \cmidrule(lr){5-6}
-  Reward & Steps & Catches & \shortstack{Path\\(cm)} & Catches & \shortstack{Path\\(cm)} \\
+  Reward & \shortstack{Steps\\k} & \shortstack{Catches\\of 50} & \shortstack{Motion\\cm} & \shortstack{Catches\\of 50} & \shortstack{Motion\\cm} \\
   \midrule
-  Catch only & 50k & 0 & --- & 42 & 16.2 \\
-   & 100k & 0 & --- & 41 & 11.3 \\
-  Catch + distance & 50k & 0 & --- & 42 & 19.2 \\
-   & 100k & 0 & --- & 42 & 21.7 \\
-  Catch + in-box & 50k & 19 & 13.4 & 44 & 19.4 \\
-   & 100k & 24 & 11.2 & 44 & 15.9 \\
-  Catch + steady & 50k & 0 & --- & 42 & 12.4 \\
-   & 100k & 1 & 7.2 & 42 & 5.7 \\
-  \shortstack[l]{Catch + in-box\\+ steady} & 50k & 24 & 10.8 & 42 & 7.2 \\
-   & 100k & 26 & 9.3 & 42 & 10.4 \\
-  Full reward & 50k & 30 & 11.2 & 42 & 12.9 \\
-   & 100k & 21 & 13.2 & 42 & 14.0 \\
+  Catch only & 50 & 0 & --- & 42 & 16.2 \\
+   & 100 & 0 & --- & 41 & 11.3 \\
+  Catch + distance & 50 & 0 & --- & 42 & 19.2 \\
+   & 100 & 0 & --- & 42 & 21.7 \\
+  Catch + in-box & 50 & 19 & 13.4 & 44 & 19.4 \\
+   & 100 & 24 & 11.2 & 44 & 15.9 \\
+  Catch + steady & 50 & 0 & --- & 42 & 12.4 \\
+   & 100 & 1 & 7.2 & 42 & 5.7 \\
+  Catch + in-box + steady & 50 & 24 & 10.8 & 42 & 7.2 \\
+   & 100 & 26 & 9.3 & 42 & 10.4 \\
+  Full reward & 50 & 30 & 11.2 & 42 & 12.9 \\
+   & 100 & 21 & 13.2 & 42 & 14.0 \\
   \bottomrule
  \end{tabular*}
 \end{table}
 
 The variants with an in-box reward caught more movement-required throws in this seed. The full-reward model performed best at 50k, while its 100k checkpoint caught fewer throws. The single successful movement-required catch for catch + steady makes its movement average particularly uncertain.
 
-\textbf{Training duration:} Evaluate checkpoints from a single 500k-step run at 50k, 100k, 200k, 300k, 400k, and 500k using the same checkpoint-evaluation throws. [Insert checkpoint table.] These checkpoints share one training seed and are not independent training runs.
+\textbf{Training duration:} We evaluated checkpoints from a single 500k-step CrossQ run using the earlier steady-motion reward and a 40 mm ball. Table~\ref{tab:duration} shows the results. Catching improved between 50k and 300k steps, but later checkpoints did not improve consistently. These checkpoints are from one training seed and use a different reward and ball from the algorithm comparison.
+\begin{table}[t]
+ \centering
+ \caption{Checkpoint results for one 500k-step CrossQ run. Catch counts are out of 50.}
+ \label{tab:duration}
+ \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcc@{}}
+  \toprule
+  Steps & Movement-required & Overhead \\
+  \midrule
+  50k & 28 & 41 \\
+  100k & 38 & 42 \\
+  200k & 38 & 43 \\
+  300k & 40 & 42 \\
+  400k & 38 & 42 \\
+  500k & 39 & 42 \\
+  \bottomrule
+ \end{tabular*}
+\end{table}
 
-\textbf{Learning algorithm:} Compare CrossQ, SAC, and PPO with three seeds per method and the same environment-step budget and evaluation protocol. [Insert success-versus-training-steps figure and final results.] This comparison is planned.
+Figure~\ref{fig:training-duration} shows the training return for this run.
 
-In preliminary physical trials, the team recorded four catches across approximately 50 throws. These informal observations demonstrate operation of the integrated system but are not a controlled hardware success-rate benchmark. [Replace with a documented hardware protocol and counts if available.]
+
+\textbf{Learning algorithm:} Table~\ref{tab:algorithms} compares three seeds for each algorithm under the reference reward and the same evaluation protocol. At 100k steps, SAC caught more movement-required throws on average but moved farther after a catch. PPO had the lowest mean post-catch movement, with considerable variation in catch success across its seeds. Figure~\ref{fig:algorithms} shows training return.
+\begin{table}[t]
+ \centering
+ \caption{Algorithm comparison. Values are mean $\pm$ standard deviation across three seeds. Catch counts are out of 50. Path is measured after successful movement-required catches.}
+ \label{tab:algorithms}
+ \footnotesize
+ \setlength{\tabcolsep}{2pt}
+ \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}llccc@{}}
+  \toprule
+  Algorithm & Steps & Movement-required & Overhead & Path (cm) \\
+  \midrule
+  CrossQ & 50k & $17.0 \pm 11.3$ & $43.3 \pm 1.5$ & $14.0 \pm 2.7$ \\
+  & 100k & $18.7 \pm 2.5$ & $42.0 \pm 0.0$ & $10.5 \pm 2.3$ \\
+  SAC & 50k & $12.7 \pm 1.2$ & $41.3 \pm 1.2$ & $26.0 \pm 9.3$ \\
+  & 100k & $35.0 \pm 2.6$ & $43.0 \pm 0.0$ & $21.6 \pm 7.4$ \\
+  PPO & 50k & $6.0 \pm 7.0$ & $40.0 \pm 1.0$ & $9.0 \pm 9.1$ \\
+  & 100k & $18.0 \pm 13.1$ & $40.0 \pm 1.0$ & $6.3 \pm 4.8$ \\
+  \bottomrule
+ \end{tabular*}
+\end{table}
+
+
+In preliminary physical trials, the team recorded four catches across approximately 50 throws. These informal observations demonstrate operation of the integrated system but are not a controlled hardware success-rate benchmark.
 
 \subsection{Discussion and Limitations}
 Performance depends on the simulation home pose, controller, and throw set. Earlier experiments changed several of these at the same time. Camera occlusion, motion blur, estimation delay, ball size, and contact dynamics can also create differences between simulation and hardware. Results from a single training seed do not establish reliability across runs. The software workspace limit constrains a calculated opening point and is not a complete collision-safety guarantee.
 
 \section{Conclusion}
-We developed and deployed a vision-based RL catching pipeline for a Franka Panda with a passive catch box. [Add the final measured outcome and the most important experimental finding.] Future work should improve visual tracking and validate the simulation-to-hardware correspondence of the robot pose and box attachment.
+The catching system combined RGB-D ball tracking, ballistic trajectory prediction, and a learned controller. The vision pipeline estimated the ball's 3D position in the Franka base frame and fitted its velocity from recent observations. From this state, the predictor estimated where the ball would cross the nominal box-opening height on descent, its velocity at that crossing, and the time remaining. The policy used this forecast together with the current ball and box states to choose how to move the opening. When the rim occluded the ball, tracking and in-box indicators conveyed whether the forecast was still available and whether the ball was likely inside.
+
+
+
+We developed and deployed a vision-based RL catching pipeline for a Franka Panda with a passive catch box. In simulation, SAC achieved the highest average catch count on movement-required throws among the three algorithms at 100k steps. Preliminary physical trials demonstrated catches, while revealing a need for more reliable visual tracking. Future work should improve tracking and evaluate performance on hardware using a controlled protocol.
+
+\section*{Acknowledgment}
 
 \section*{Team Contributions}
 % Replace these placeholders with the team's actual contributions.
-\textbf{Tyler Coy:} [Contribution.] \textbf{Ashutosh Kumar:} [Contribution.] \textbf{Patrick Basquel:} [Contribution.]
+\noindent\textbf{Tyler Coy:} [Contribution.]\par
+\noindent\textbf{Ashutosh Kumar:} [Contribution.]\par
+\noindent\textbf{Patrick Basquel:} [Contribution.]\par
 
 \begin{thebibliography}{1}
 \bibitem{catchit} Y. Zhang, T. Liang, Z. Chen, Y. Ze, and H. Xu, ``Catch It! Learning to catch in flight with mobile dexterous hands,'' arXiv:2409.10319, 2024.
