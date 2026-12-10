@@ -54,6 +54,7 @@ WINDOW = "Camera calibration: still ball"
 DEFAULT_OUT = Path("calibration/camera_to_base.json")
 DEFAULT_SAMPLES = Path("calibration/camera_samples.json")
 MIN_SAMPLES = 6
+YELLOW_BALL_RADIUS_M = 0.0254
 # Turning the wrist at least this much between spots lets the solver find the
 # ball's position on the box. Below it, a measured --ball-offset is required.
 MIN_ROTATION_SPREAD_DEG = 25.0
@@ -93,7 +94,7 @@ def rotation_spread_deg(rotations):
     return worst
 
 
-def solve(camera_points, ee_poses, ball_offset=None, iterations=200, *, flat_face=None):
+def solve(camera_points, ee_poses, ball_offset=None, iterations=200, *, flat_face=None, ball_radius_m=BALL_RADIUS_M):
     """Fit camera-to-base (R, t) and, if not given, the ball offset in the EE frame.
 
     camera_points: (N, 3) ball centers in the camera frame.
@@ -126,7 +127,7 @@ def solve(camera_points, ee_poses, ball_offset=None, iterations=200, *, flat_fac
             if not 0 < normal_length < np.inf:
                 raise ValueError("Flat face normal must be nonzero")
             normal = face[:3] / normal_length
-            origin = normal * (face[3] + BALL_RADIUS_M)
+            origin = normal * (face[3] + ball_radius_m)
             # Fit only the two remaining components along the contact plane.
             basis = np.linalg.svd(normal[None, :])[2][1:].T
 
@@ -177,7 +178,8 @@ def solve(camera_points, ee_poses, ball_offset=None, iterations=200, *, flat_fac
     return r, t, offset, errors
 
 
-def check_errors(camera_points, ee_poses, ball_offset=None, *, flat_face=None):
+def check_errors(camera_points, ee_poses, ball_offset=None, *,
+                 flat_face=None, ball_radius_m=BALL_RADIUS_M):
     """Leave-one-out error: fit without each spot, then measure that spot.
 
     This checks how the fit generalizes within the recorded pose set.
@@ -188,7 +190,8 @@ def check_errors(camera_points, ee_poses, ball_offset=None, *, flat_face=None):
     for i in range(len(cam)):
         keep = np.arange(len(cam)) != i
         try:
-            r, t, offset, _ = solve(cam[keep], poses[keep], ball_offset, flat_face=flat_face)
+            r, t, offset, _ = solve(cam[keep], poses[keep], ball_offset,
+                                    flat_face=flat_face, ball_radius_m=ball_radius_m)
         except ValueError as exc:
             raise ValueError(f"Check with retained spot {i + 1} left out failed. {exc}") from exc
         predicted = poses[i, :3, :3] @ offset + poses[i, :3, 3]
@@ -205,6 +208,9 @@ def find_still_ball(cv2, image, brightness, ball_color="white"):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     if ball_color == "orange":
         mask = cv2.inRange(hsv, (5, 100, brightness), (27, 255, 255))
+    elif ball_color == "yellow":
+        # The lab ball can appear amber under warm illumination.
+        mask = cv2.inRange(hsv, (18, 100, brightness), (39, 255, 255))
     else:
         mask = cv2.inRange(hsv, (0, 0, brightness), (179, 75, 255))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -222,7 +228,7 @@ def find_still_ball(cv2, image, brightness, ball_color="white"):
     return [d for _, d in found]
 
 
-def locate(rs, cv2, align, frames, brightness, ball_color):
+def locate(rs, cv2, align, frames, brightness, ball_color, ball_radius_m):
     """Ball center in the camera frame for one frame pair, plus the detection."""
     aligned = align.process(frames)
     color, depth = aligned.get_color_frame(), aligned.get_depth_frame()
@@ -232,7 +238,7 @@ def locate(rs, cv2, align, frames, brightness, ball_color):
     for ball in find_still_ball(cv2, image, brightness, ball_color):
         # estimate_position also checks the blob's size against its depth,
         # which helps reject other objects of the same color.
-        position, _ = estimate_position(rs, np, depth, ball)
+        position, _ = estimate_position(rs, np, depth, ball, ball_radius_m=ball_radius_m)
         if position is not None:
             return position, ball, image
     return None, None, image
@@ -260,7 +266,9 @@ def average_ball(rs, cv2, pipeline, align, args):
     end = time.monotonic() + args.average_s
     while True:
         frames_seen += 1
-        p, b, img = locate(rs, cv2, align, frames, args.brightness, args.ball_color)
+        p, b, img = locate(
+            rs, cv2, align, frames, args.brightness, args.ball_color, args.ball_radius_m
+        )
         if img is not None:
             image = img
         if p is not None:
@@ -289,7 +297,9 @@ def live_preview(rs, cv2, pipeline, align, args):
     """Keep the preview window updated while waiting for typed input."""
     frames = pipeline.poll_for_frames()
     if frames:
-        p, ball, image = locate(rs, cv2, align, frames, args.brightness, args.ball_color)
+        p, ball, image = locate(
+            rs, cv2, align, frames, args.brightness, args.ball_color, args.ball_radius_m
+        )
         if image is not None:
             text = ("ball found  XYZ=({:+.3f}, {:+.3f}, {:.3f}) m".format(*p)
                     if p is not None else "ball NOT found")
@@ -376,6 +386,17 @@ def error_stats(errors_m):
     return {"count": len(mm), "rms": float(np.sqrt(np.mean(mm**2))), "max": float(mm.max())}
 
 
+def recorded_ball_radius(saved, requested):
+    # Older files used 40 mm and did not record the diameter.
+    radius = float(saved.get("ball_radius_m", BALL_RADIUS_M))
+    if not math.isfinite(radius) or radius <= 0:
+        raise ValueError("Saved ball diameter must be positive and finite")
+    if requested is not None and not math.isclose(requested, radius):
+        raise ValueError(f"Saved spots used a {2000 * radius:g} mm ball. Start a new sample file "
+                         "for a different ball diameter.")
+    return radius
+
+
 def report_and_save(samples, serial, args):
     """Solve, print a plain-language report, and save the tracker's JSON format."""
     dropped = set(args.drop or [])
@@ -390,7 +411,9 @@ def report_and_save(samples, serial, args):
     cam = np.array([s["camera_xyz_m"] for s in keep])
     poses = np.array([s["ee_pose_base"] for s in keep])
     offset = args.ball_offset
-    r, t, offset, fit = solve(cam, poses, offset, flat_face=args.flat_face)
+    r, t, offset, fit = solve(
+        cam, poses, offset, flat_face=args.flat_face, ball_radius_m=args.ball_radius_m
+    )
     spread = rotation_spread_deg(poses[:, :3, :3])
     if args.ball_offset is None and spread < MIN_ROTATION_SPREAD_DEG:
         print(f"The wrist only turned {spread:.0f} degrees across spots. Either turn it "
@@ -398,7 +421,9 @@ def report_and_save(samples, serial, args):
               "the ball position on the box and pass --ball-offset X Y Z.")
         return False
 
-    check = check_errors(cam, poses, args.ball_offset, flat_face=args.flat_face)
+    check = check_errors(
+        cam, poses, args.ball_offset, flat_face=args.flat_face, ball_radius_m=args.ball_radius_m
+    )
     base_points = np.einsum("nij,j->ni", poses[:, :3, :3], offset) + poses[:, :3, 3]
 
     print("\nError at each spot:")
@@ -459,7 +484,7 @@ def report_and_save(samples, serial, args):
         result["flat_face_in_ee"] = {
             "outward_normal": args.flat_face[:3],
             "contact_plane_distance_m": args.flat_face[3],
-            "ball_radius_m": BALL_RADIUS_M,
+            "ball_radius_m": args.ball_radius_m,
         }
     save_json(args.out, result)
     load_calibration(args.out, serial)  # confirm the tracker will accept the file
@@ -517,11 +542,16 @@ def collect(args):
             if saved.get("camera_serial") not in (None, serial):
                 raise RuntimeError(f"{args.samples} was recorded with camera "
                                    f"{saved['camera_serial']}, not {serial}")
+            try:
+                args.ball_radius_m = recorded_ball_radius(saved, args.ball_radius_m)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(str(exc)) from exc
             samples = saved["samples"]
             print(f"Resumed {len(samples)} saved spots from {args.samples}")
         elif args.samples.exists():
             print(f"Note: starting fresh; {args.samples} will be overwritten at the first "
                   "spot (use --resume to add to it).")
+        session = {"camera_serial": serial, "ball_radius_m": args.ball_radius_m, "samples": samples}
         align = rs.align(rs.stream.color)
         print(__doc__.split("Afterwards")[0])
         while True:
@@ -534,7 +564,7 @@ def collect(args):
             if cmd == "undo":
                 if samples:
                     samples.pop()
-                    save_json(args.samples, {"camera_serial": serial, "samples": samples})
+                    save_json(args.samples, session)
                     print("  removed last spot")
                 continue
             if cmd == "solve":
@@ -572,7 +602,7 @@ def collect(args):
                           "recording. Let it settle and press Enter again.")
                     continue
             samples.append({"camera_xyz_m": point.tolist(), "ee_pose_base": pose.tolist()})
-            save_json(args.samples, {"camera_serial": serial, "samples": samples})
+            save_json(args.samples, session)
             print(f"  spot {len(samples)} recorded | camera XYZ=({point[0]:+.3f}, "
                   f"{point[1]:+.3f}, {point[2]:.3f}) m | robot EE=({pose[0, 3]:+.3f}, "
                   f"{pose[1, 3]:+.3f}, {pose[2, 3]:+.3f}) m | {note}")
@@ -596,10 +626,10 @@ def main():
                             "D in meters to the ball contact plane, including any tape gap. "
                             "The ball radius is added along the normal.")
     parser.add_argument("--preview", action="store_true", help="Show the camera view")
-    parser.add_argument("--ball-color", choices=("white", "orange"), default="white",
-                        help="Color of the calibration ball (default white)")
-    parser.add_argument("--brightness", type=int, default=170,
-                        help="Minimum ball-pixel brightness (0-255, default 170)")
+    parser.add_argument("--ball-color", choices=("white", "orange", "yellow"), default="white",
+                        help="Calibration ball (yellow: 2 inches; white/orange: 40 mm; default white)")
+    parser.add_argument("--brightness", type=int,
+                        help="Minimum ball-pixel brightness (default 110 for yellow, 170 otherwise)")
     parser.add_argument("--fps", type=int, choices=(15, 30), default=30,
                         help="RGB and depth frame rate (default 30)")
     parser.add_argument("--average-s", type=float, default=1.0,
@@ -614,12 +644,16 @@ def main():
     parser.add_argument("--drop", type=int, nargs="+", metavar="N",
                         help="Spot numbers to leave out when solving")
     args = parser.parse_args()
+    if args.brightness is None:
+        args.brightness = 110 if args.ball_color == "yellow" else 170
+    args.ball_radius_m = YELLOW_BALL_RADIUS_M if args.ball_color == "yellow" else BALL_RADIUS_M
     if not 0 <= args.brightness <= 255:
         parser.error("--brightness must be between 0 and 255")
 
     if args.refit:
         try:
             saved = json.loads(args.refit.read_text())
+            args.ball_radius_m = recorded_ball_radius(saved, None)
             ok = report_and_save(saved["samples"], saved.get("camera_serial"), args)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             print(f"Could not solve: {exc}", file=sys.stderr)

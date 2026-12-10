@@ -112,7 +112,7 @@ def detect_ball(cv2, np, image, gray, previous_gray, brightness):
     return best
 
 
-def estimate_position(rs, np, depth, ball):
+def estimate_position(rs, np, depth, ball, *, ball_radius_m=BALL_RADIUS_M):
     """Return the ball center or a reason the depth estimate was rejected."""
     intrinsics = depth.profile.as_video_stream_profile().intrinsics
     # Stay near the middle of the detection to avoid background pixels at its edge.
@@ -140,9 +140,9 @@ def estimate_position(rs, np, depth, ball):
     )
     # Near the center pixel, the visible surface sits about one radius
     # closer to the imager than the center, measured along the viewing ray.
-    center = point + BALL_RADIUS_M * point / np.linalg.norm(point)
-    # A 40 mm ball should have a plausible image size at this distance.
-    expected_radius = intrinsics.fx * BALL_RADIUS_M / center[2]
+    center = point + ball_radius_m * point / np.linalg.norm(point)
+    # The detected size should agree with the supplied radius and measured depth.
+    expected_radius = intrinsics.fx * ball_radius_m / center[2]
     if not 0.6 * expected_radius <= ball.radius <= 1.65 * expected_radius:
         return None, "apparent size disagrees with depth"
     # Optical axes are right, down, forward. The Franka base frame needs calibration.

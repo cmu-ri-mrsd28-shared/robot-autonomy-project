@@ -16,6 +16,36 @@ Everything runs in the lab's Docker container on the User PC, through FrankaPy. 
 - `catchbox/hardware/send_target.py` publishes a test target to the adapter for a few seconds.
 - `catchbox/hardware/policy_frame.py` converts between the trained policy's simulation frame and the robot: `observation()` shifts the ball, box and predicted-contact positions by `origin_xyz_m - sim_start_opening_m`, and `target()` reproduces the simulator's action-to-target mapping, then shifts it back. Simulated against the 30-throw test bank, it matches the simulator's targets exactly.
 
+## Dropping the ball after a catch
+
+`catchbox/hardware/drop.py`, run by the adapter, empties the box after a catch. It only starts when `/catchbox/ball_in_box` has said "inside" (`1`), fresh, for `drop.confirm_in_s` (0.5 s) without a break. A brief "inside" from a ball bouncing off the rim does not start it, and neither does a missing or stale flag. The arm then:
+
+1. goes back to the catch pose (home);
+2. moves the box opening `drop.shift_left_m` sideways (positive: robot's left, +Y; set to −0.15, i.e. 15 cm to the robot's right), then lowers it by `drop.lower_m` (10 cm), keeping the box level throughout. Tipping left swings the wrist and box about 13 cm past the safety sphere's left edge, into the shelf there; moving right first keeps them within about 1 cm of it. The opening must stay inside the 0.2 m safety sphere: √(lower² + shift²) ≤ 0.2 m (here 0.18 m);
+3. tips the box `drop.tilt_deg` (110 degrees) toward `drop.side` (`left` = base +Y, `right` = -Y), turning it about its opening;
+4. holds there until the flag has said "not inside" (`0` or `-1`, fresh) for `drop.confirm_out_s` (0.5 s);
+5. retraces the same path back to home and resumes catching.
+
+The adapter ignores opening targets throughout and moves at `drop.max_joint_velocity` / `drop.max_joint_acceleration`. The path is planned with all seven joints when the adapter starts. Every waypoint and every straight joint-space segment between them is checked: the opening must stay in the task space and the hand must stay above `min_opening_z_m`. If the check fails, the adapter refuses to start. The box only tips sideways. Tipping it forward or back would need the shoulder to swing more than 1.5 rad from this home pose.
+
+If the camera never sees the ball leave, the arm stays tipped and the adapter warns every 5 s. If the box is empty, press `c` in the `ball_vision_node.py` preview to clear the in-box count. Set `drop.enabled: false` to turn the drop off. Run `model_node` with `--throw-gate` so the arm does not chase the dropped ball once it is back at home. This has only been tested offline. Test it with `adapter.enable_motion: false` and `mock_directions` first. Their one-second simulated in-box signal triggers a drop.
+
+### Drop only (camera tracking, no catching model)
+
+`python3 -m catchbox.hardware.drop_node` holds the arm at the catch pose (home) and runs only the drop. It uses the same path and rules as above, driven by `scripts/ball_vision_node.py`'s `/catchbox/ball_in_box`. Each move is a FrankaPy `goto_joints` call, like the calibration checks, and the arm stops at every waypoint. If the arm ends a move more than 0.03 rad from its waypoint (a reflex or a collision), the node stops. It never commands the gripper. **Don't run the adapter at the same time.**
+
+Bring it up in this order, with a hand on the e-stop:
+
+```sh
+python3 -m catchbox.hardware.drop_node --dry-run   # camera node running, robot untouched: put a ball in the box
+                                                   # by hand, check "idle -> dropping"; take it out, check it returns
+python3 -m catchbox.hardware.drop_node --test      # no camera: each move at half speed, Enter before each one;
+                                                   # watch the box-to-arm clearance and the tape at the tipped pose
+python3 -m catchbox.hardware.drop_node             # the real thing: waits for a ball in the box, drops, returns, repeats
+```
+
+`--speed` sets the peak joint speed in rad/s. The default is `drop.max_joint_velocity`, halved for `--test`. Events go to `logs/drop.jsonl`.
+
 ## Policy and robot state
 
 These are ordinary Python scripts using ROS 1 topics; they do not need a catkin build. `python3 -m catchbox.hardware.robot_state` reads actual FrankaPy joint positions and velocities and publishes `/catchbox/robot_joints` (JointState) and `/catchbox/box_state` (Odometry). Both are stamped after polling, not at the hardware measurement time. The Odometry position, linear velocity and angular velocity are in `panda_link0`; they come from calibrated forward kinematics. Position and velocity are read in separate calls. The adapter requires fresh measured joints to track or return; stale feedback makes it hold.
