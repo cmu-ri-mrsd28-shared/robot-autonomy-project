@@ -70,12 +70,12 @@ CrossQ combines policy search with value-function learning. The actor chooses wh
  \end{tabular*}
 \end{table}
 
-The earlier steady-motion experiments used the reward
+The reference model uses the reward
 \begin{equation}
- r_t=-0.02r_{\mathrm{dist}}+0.08r_{\mathrm{in}}+0.8r_{\mathrm{catch}}+0.1r_{\mathrm{steady}}.
+ r_t=r_{\mathrm{catch}}+\Delta t\left(5r_{\mathrm{in}}+r_{\mathrm{steady}}-r_{\mathrm{dist}}\right),
  \label{eq:reward}
 \end{equation}
-The distance term penalizes the squared ball--opening distance while the ball is outside. The distance is normalized by $0.20\,\mathrm{m}$ and clipped before squaring. The in-box term rewards the ball being inside, and the catch term is paid once after the ball remains inside for one second. The steadiness term rewards a low box speed while the ball is inside: $r_{\mathrm{steady}}=r_{\mathrm{in}}\max(0,1-\|v_{\mathrm{box}}\|/0.05)$. Both the in-box and steadiness terms are paid at every decision step, including before the catch is confirmed. [Identify any results that use a different reward.]
+where $\Delta t=0.02\,\mathrm{s}$. The catch term pays one point after the ball remains inside the box for one continuous second. The in-box term is one while the ball is fully inside. The steadiness term is $r_{\mathrm{steady}}=r_{\mathrm{in}}\max(0,1-\|v_{\mathrm{box}}\|/0.05)$, with speed in m/s. The distance penalty is $r_{\mathrm{dist}}=(1-r_{\mathrm{in}})\min(d/0.20,1)^2$, where $d$ is the distance from the ball to the box opening in meters. The in-box and steadiness terms are paid from entry, before the catch is confirmed.
 
 \subsection{Manipulator Control}
 The adapter maps the actor output to a box-opening position in the robot base frame. Restricted nonlinear least-squares inverse kinematics moves joints 1 and 4, while joint 6 counter-rotates joint 4 to approximately maintain box orientation. Joint commands are smoothed with velocity and acceleration limits and streamed through FrankaPy. The workspace limit applies to the calculated box-opening position. It does not account for the full volume of the arm or box, so collision clearance must be checked separately.
@@ -117,6 +117,14 @@ The hardware setup uses a Franka Panda, a gripped 3D-printed box, and a RealSens
   \bottomrule
  \end{tabular*}
 \end{table}
+
+Figure~\ref{fig:crossq-reward} shows training return across the three CrossQ seeds.
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/crossq-reward.png}
+ \caption{CrossQ training return across three seeds. The line is the mean of 100-episode rolling averages. Shading shows one standard deviation across seeds.}
+ \label{fig:crossq-reward}
+\end{figure}
 
 \textbf{Reward components:} Table~\ref{tab:rewards} compares six reward shapes trained from scratch using one seed each. The full reward pays one point for a confirmed catch, five per second for the ball being inside, and up to one per second for a still box. It also retains the distance penalty from Eq.~\eqref{eq:reward}. The in-box and steadiness terms begin when the ball enters the box, before a catch is confirmed.
 
